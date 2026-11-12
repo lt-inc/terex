@@ -91,7 +91,7 @@ func (c *Client) TranslateWords(ctx context.Context, words []string) (out []doma
 		var part []domain.WordTranslation
 		for attempt := 1; ; attempt++ {
 			var content string
-			if content, err = c.complete(ctx, prompt); err != nil {
+			if content, err = c.complete(ctx, "translation", prompt); err != nil {
 				return nil, fmt.Errorf("words %d-%d: %w", from, from+len(chunk), err)
 			}
 			if part, err = ParseTranslations(content, len(chunk)); err == nil {

@@ -141,7 +141,7 @@ Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.i
 | `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_USE_SSL` | gpu-be | `minio:9000`, `localhost:9000` |
 | `STATE_DIR`, `TMP_DIR` | gpu-be | `/data/state`, `/tmp/terex` |
 | `WHISPER_BIN`, `WHISPER_MODEL` | gpu-be | `whisper`, `base` |
-| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | gpu-be | — , `openai/gpt-4o-mini` |
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | gpu-be | — , `openrouter/free` |
 | `LLM_REASONING_EFFORT`, `LLM_TIMEOUT`, `LLM_CHUNK_CHARS` | gpu-be | `medium`, `240s`, `80000` |
 | `WORKERS_PER_MODULE`, `USE_NVENC` | gpu-be | `1`, `false` |
 | `YTDLP_PROXY`, `YTDLP_COOKIES_FILE`, `YTDLP_JS_RUNTIME` | gpu-be | empty ×3. Proxy URL for yt-dlp only (`--proxy`, may hold credentials; a residential one gets past the bot check that datacenter IPs hit; empty = the process `HTTPS_PROXY`). Cookies.txt of a logged-in YouTube session (copied per run, so a read-only secret mount is fine; a missing file = no cookies, with a warning) for "Sign in to confirm you're not a bot"; JS runtime name (`node`, `deno`) for yt-dlp's YouTube extraction |

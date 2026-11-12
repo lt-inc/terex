@@ -77,7 +77,7 @@ func Load() Config {
 		WhisperBin:              env("WHISPER_BIN", "whisper"),
 		WhisperModel:            env("WHISPER_MODEL", "base"),
 		OpenRouterKey:           os.Getenv("OPENROUTER_API_KEY"),
-		OpenRouterModel:         env("OPENROUTER_MODEL", "openai/gpt-4o-mini"),
+		OpenRouterModel:         env("OPENROUTER_MODEL", "openrouter/free"),
 		WorkersPerModule:        envInt("WORKERS_PER_MODULE", 1),
 		UseNVENC:                env("USE_NVENC", "false") == "true",
 		ClipMinSec:              envFloat("CLIP_MIN_SEC", 15),

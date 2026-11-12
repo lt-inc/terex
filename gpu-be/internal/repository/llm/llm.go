@@ -175,16 +175,29 @@ func (e *apiError) transient() bool {
 }
 
 // once performs one request. transient=true means a retry may help.
-func (c *Client) once(ctx context.Context, body []byte) (content string, transient bool, err error) {
+func (c *Client) once(ctx context.Context, operation string, body []byte) (content string, transient bool, err error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, c.URL, bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+c.Key)
 	req.Header.Set("Content-Type", "application/json")
+	start := time.Now()
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
+		slog.WarnContext(ctx, "openrouter request", "service", "gpu-be", "operation", operation,
+			"model", c.Model, "status", "transport_error", "took", time.Since(start).Round(time.Millisecond), "err", err)
 		return "", ctx.Err() == nil, err // network error / client timeout: retry unless we are shutting down
 	}
 	defer resp.Body.Close()
 	raw, rerr := io.ReadAll(resp.Body)
+	var meta struct {
+		Usage tokenUsage `json:"usage"`
+	}
+	_ = json.Unmarshal(bytes.TrimSpace(raw), &meta)
+	args := []any{"service", "gpu-be", "operation", operation, "model", c.Model, "status", resp.StatusCode,
+		"took", time.Since(start).Round(time.Millisecond), "body_bytes", len(raw)}
+	if meta.Usage.PromptTokens > 0 || meta.Usage.CompletionTokens > 0 || meta.Usage.TotalTokens > 0 {
+		args = append(args, "prompt_tokens", meta.Usage.PromptTokens, "completion_tokens", meta.Usage.CompletionTokens, "total_tokens", meta.Usage.TotalTokens)
+	}
+	slog.InfoContext(ctx, "openrouter request", args...)
 	if resp.StatusCode != http.StatusOK {
 		return "", resp.StatusCode == 408 || resp.StatusCode == 429 || resp.StatusCode >= 500,
 			fmt.Errorf("openrouter HTTP %d: %s", resp.StatusCode, snippet(raw))
@@ -220,7 +233,13 @@ func ifErr(err error) string {
 }
 
 // complete sends the prompt, retrying transient failures with a growing pause.
-func (c *Client) complete(ctx context.Context, prompt string) (string, error) {
+type tokenUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+func (c *Client) complete(ctx context.Context, operation, prompt string) (string, error) {
 	req := map[string]any{
 		"model":           c.Model,
 		"messages":        []map[string]string{{"role": "user", "content": prompt}},
@@ -234,7 +253,7 @@ func (c *Client) complete(ctx context.Context, prompt string) (string, error) {
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		start := time.Now()
-		content, transient, err := c.once(ctx, body)
+		content, transient, err := c.once(ctx, operation, body)
 		if err == nil {
 			return content, nil
 		}
@@ -319,7 +338,7 @@ func (c *Client) Find(ctx context.Context, sents []domain.Sentence, lim domain.C
 			perr    error
 		)
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
-			content, err = c.complete(ctx, prompt)
+			content, err = c.complete(ctx, "highlights", prompt)
 			if err != nil {
 				return nil, fmt.Errorf("chunk %d/%d: %w", i+1, len(chunks), err)
 			}
