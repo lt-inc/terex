@@ -126,7 +126,7 @@ RSS / Google News → извлечение текста → дедуп → эм�
 | `NEWS_SECRET_KEY` | news-collector | пусто: токены ботов сохранить нельзя. 32 байта в base64 (`openssl rand -base64 32`) |
 | `OPENROUTER_API_KEY` | news-collector | пусто: без него нет эмбеддингов и генерации |
 | `PIXABAY_API_KEY`, `PEXELS_API_KEY` | news-collector | пусто: фото из интернета выключены. Pixabay выдаёт ключ сразу после регистрации (pixabay.com/api/docs); Pexels сейчас ключи не выдаёт |
-| `OPENROUTER_MODEL`, `NEWS_EMBEDDING_MODEL` | news-collector | `deepseek/deepseek-v4.1-flash`, `openai/text-embedding-3-small` |
+| `OPENROUTER_MODEL`, `NEWS_EMBEDDING_MODEL` | news-collector | `openrouter/free`, `openai/text-embedding-3-small` |
 | `NEWS_TICK_INTERVAL` | news-collector | `1m` (не меньше 10s) |
 | `NEWS_CLUSTER_THRESHOLD`, `NEWS_COVERED_THRESHOLD` | news-collector | `0.72`, `0.85` |
 | `HTTP_ADDR`, `TELEGRAM_API_BASE` | news-collector | `:8080`, `https://api.telegram.org` |

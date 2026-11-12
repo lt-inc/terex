@@ -92,7 +92,7 @@ func main() {
 	svc := service.New(cfg, store,
 		&feed.Client{HTTP: web},
 		&extract.Client{HTTP: web},
-		llm.New(os.Getenv("OPENROUTER_API_KEY"), env("OPENROUTER_MODEL", "deepseek/deepseek-v4.1-flash"), env("NEWS_EMBEDDING_MODEL", "openai/text-embedding-3-small")),
+		llm.New(os.Getenv("OPENROUTER_API_KEY"), env("OPENROUTER_MODEL", "openrouter/free"), env("NEWS_EMBEDDING_MODEL", "openai/text-embedding-3-small")).WithLogger(log),
 		telegram.New(os.Getenv("TELEGRAM_API_BASE")),
 		sealer, log).
 		WithImages([]images.Searcher{

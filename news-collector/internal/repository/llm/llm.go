@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -22,15 +23,29 @@ type Client struct {
 	Model          string // default chat model
 	EmbeddingModel string
 	HTTP           *http.Client
+	Log            *slog.Logger
 }
 
 func New(apiKey, model, embeddingModel string) *Client {
-	return &Client{BaseURL: "https://openrouter.ai/api/v1", APIKey: apiKey, Model: model, EmbeddingModel: embeddingModel, HTTP: &http.Client{Timeout: 4 * time.Minute}}
+	return &Client{BaseURL: "https://openrouter.ai/api/v1", APIKey: apiKey, Model: model, EmbeddingModel: embeddingModel, HTTP: &http.Client{Timeout: 4 * time.Minute}, Log: slog.Default().With("service", "news-collector")}
 }
 
 func (c *Client) Ready() bool { return c != nil && c.APIKey != "" }
 
+func (c *Client) WithLogger(log *slog.Logger) *Client {
+	if log != nil {
+		c.Log = log
+	}
+	return c
+}
+
 var ErrNotConfigured = errors.New("OPENROUTER_API_KEY is not configured")
+
+type tokenUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
 
 type apiError struct {
 	Error struct {
@@ -38,7 +53,7 @@ type apiError struct {
 	} `json:"error"`
 }
 
-func (c *Client) post(ctx context.Context, path string, in, out any) (err error) {
+func (c *Client) post(ctx context.Context, path, model string, in, out any) (err error) {
 	if !c.Ready() {
 		return ErrNotConfigured
 	}
@@ -74,13 +89,25 @@ func (c *Client) post(ctx context.Context, path string, in, out any) (err error)
 		}
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 		req.Header.Set("Content-Type", "application/json")
+		startedAttempt := time.Now()
 		res, err := c.HTTP.Do(req)
 		if err != nil {
+			c.Log.WarnContext(ctx, "openrouter request", "operation", kind, "model", model, "attempt", attempt+1, "status", "transport_error", "took", time.Since(startedAttempt).Round(time.Millisecond), "err", err)
 			last = fmt.Errorf("openrouter unavailable")
 			continue
 		}
 		data, _ := io.ReadAll(io.LimitReader(res.Body, 16<<20))
 		res.Body.Close()
+		var meta struct {
+			Usage tokenUsage `json:"usage"`
+		}
+		_ = json.Unmarshal(bytes.TrimSpace(data), &meta)
+		args := []any{"operation", kind, "model", model, "attempt", attempt + 1, "status", res.StatusCode,
+			"took", time.Since(startedAttempt).Round(time.Millisecond), "body_bytes", len(data)}
+		if meta.Usage.PromptTokens > 0 || meta.Usage.CompletionTokens > 0 || meta.Usage.TotalTokens > 0 {
+			args = append(args, "prompt_tokens", meta.Usage.PromptTokens, "completion_tokens", meta.Usage.CompletionTokens, "total_tokens", meta.Usage.TotalTokens)
+		}
+		c.Log.InfoContext(ctx, "openrouter request", args...)
 		if res.StatusCode == 408 || res.StatusCode == 429 || res.StatusCode >= 500 {
 			last = fmt.Errorf("openrouter HTTP %d", res.StatusCode)
 			continue
@@ -117,7 +144,7 @@ func (c *Client) Embed(ctx context.Context, texts []string) ([][]float32, error)
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
 	}
-	if err := c.post(ctx, "/embeddings", map[string]any{"model": c.EmbeddingModel, "input": texts}, &out); err != nil {
+	if err := c.post(ctx, "/embeddings", c.EmbeddingModel, map[string]any{"model": c.EmbeddingModel, "input": texts}, &out); err != nil {
 		return nil, err
 	}
 	if len(out.Data) != len(texts) {
@@ -161,7 +188,7 @@ func (c *Client) JSON(ctx context.Context, model string, messages []Message, out
 		"temperature":     0.4,
 		"response_format": map[string]string{"type": "json_object"},
 	}
-	if err := c.post(ctx, "/chat/completions", req, &res); err != nil {
+	if err := c.post(ctx, "/chat/completions", model, req, &res); err != nil {
 		return err
 	}
 	if len(res.Choices) == 0 {
