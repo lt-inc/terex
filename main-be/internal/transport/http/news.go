@@ -17,7 +17,7 @@ type NewsProxy struct {
 	Client     *http.Client
 }
 
-var newsPath = regexp.MustCompile(`^(status|articles|sources(/test|/\d{1,18}(/fetch)?)?|channels(/\d{1,18}(/(verify|test))?)?|flows(/\d{1,18}(/(generate|stories))?)?|posts(/\d{1,18}(/(approve|reject|hold|preview|images))?)?)$`)
+var newsPath = regexp.MustCompile(`^(status|articles|sources(/test|/\d{1,18}(/fetch)?)?|channels(/\d{1,18}(/(verify|test))?)?|flows(/\d{1,18}(/(generate|generate-site|stories))?)?|posts(/\d{1,18}(/(approve|reject|hold|preview|images))?)?|site/articles(/\d{1,18}(/(publish|reject))?)?)$`)
 
 func (p *NewsProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p == nil || p.URL == "" || p.Token == "" {

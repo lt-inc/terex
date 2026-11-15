@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -294,6 +295,15 @@ func ApplyFlowDefaults(f *domain.Flow) {
 	if f.ImageMode == "" {
 		f.ImageMode = domain.ImageAuto
 	}
+	if f.SiteApproveMode == "" {
+		f.SiteApproveMode = domain.ApproveManual
+	}
+	if f.SitePerDay == 0 {
+		f.SitePerDay = 5
+	}
+	if f.SiteMinSources == 0 {
+		f.SiteMinSources = 2
+	}
 }
 
 func validateFlow(f *domain.Flow) error {
@@ -302,6 +312,10 @@ func validateFlow(f *domain.Flow) error {
 	f.StylePrompt = strings.TrimSpace(f.StylePrompt)
 	f.Model = strings.TrimSpace(f.Model)
 	f.Footer = strings.TrimSpace(f.Footer)
+	f.SiteSection = strings.ToLower(strings.TrimSpace(f.SiteSection))
+	f.SiteSectionTitle = strings.TrimSpace(f.SiteSectionTitle)
+	f.SiteTelegramURL = strings.TrimSpace(f.SiteTelegramURL)
+	f.SitePrompt = strings.TrimSpace(f.SitePrompt)
 	ApplyFlowDefaults(f)
 	switch {
 	case f.Name == "" || len([]rune(f.Name)) > 120:
@@ -336,6 +350,24 @@ func validateFlow(f *domain.Flow) error {
 		return invalid("image mode must be none, article, web or auto")
 	case len([]rune(f.Footer)) > 300:
 		return invalid("footer is too long (300 characters max)")
+	case f.SiteSection != "" && !sectionSlug.MatchString(f.SiteSection):
+		return invalid("site section must be 1-40 characters: a-z, 0-9 and dashes")
+	case len([]rune(f.SiteSectionTitle)) > 80:
+		return invalid("site section title is too long (80 characters max)")
+	case f.SiteTelegramURL != "" && !strings.HasPrefix(f.SiteTelegramURL, "https://t.me/"):
+		return invalid("site Telegram link must start with https://t.me/")
+	case len(f.SiteTelegramURL) > 200:
+		return invalid("site Telegram link is too long")
+	case f.SiteApproveMode != domain.ApproveManual && f.SiteApproveMode != domain.ApproveAuto:
+		return invalid("site approve mode must be by_approve or auto")
+	case f.SitePerDay < 1 || f.SitePerDay > 50:
+		return invalid("site articles per day must be 1-50")
+	case f.SiteMinSources < 1 || f.SiteMinSources > 20:
+		return invalid("site minimum sources must be 1-20")
+	case len([]rune(f.SitePrompt)) > 2000:
+		return invalid("site style notes are too long (2000 characters max)")
+	case f.SiteEnabled && (f.SiteSection == "" || f.SiteSectionTitle == ""):
+		return invalid("choose a site section and its title before enabling the site")
 	}
 	if _, err := time.LoadLocation(f.Timezone); err != nil {
 		return invalid("unknown timezone %q", f.Timezone)
@@ -347,8 +379,8 @@ func validateFlow(f *domain.Flow) error {
 		return invalid("too many sources")
 	}
 	if f.Enabled {
-		if f.ChannelID == nil {
-			return invalid("choose a Telegram channel before enabling the flow")
+		if f.ChannelID == nil && !f.SiteEnabled {
+			return invalid("choose a Telegram channel or enable the site before enabling the flow")
 		}
 		if len(f.SourceIDs) == 0 {
 			return invalid("choose at least one source before enabling the flow")
@@ -356,6 +388,8 @@ func validateFlow(f *domain.Flow) error {
 	}
 	return nil
 }
+
+var sectionSlug = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 func (s *Service) SaveFlow(ctx context.Context, f domain.Flow) (domain.Flow, error) {
 	if err := validateFlow(&f); err != nil {
