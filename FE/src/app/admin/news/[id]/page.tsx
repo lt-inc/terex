@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import FlowEditor from "@/components/news/FlowEditor";
 import NewsNav from "@/components/news/NewsNav";
-import { fetchNewsFlow, fetchNewsStatus, fetchNewsStories, generateNewsPost, updateNewsFlow } from "@/lib/news";
+import { fetchNewsFlow, fetchNewsStatus, fetchNewsStories, generateNewsPost, generateNewsSiteArticle, updateNewsFlow } from "@/lib/news";
 import { flowBlockers, relativeTime } from "@/lib/news-flow";
 import type { NewsFlow, NewsStory } from "@/types/news";
 
@@ -96,9 +96,32 @@ export default function EditNewsFlowPage() {
           >
             {generating ? "Генерируем…" : "Создать пост сейчас"}
           </button>
+          {flow?.site_enabled && (
+            <button
+              type="button"
+              className="rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600 disabled:opacity-40"
+              disabled={generating}
+              onClick={async () => {
+                setGenerating(true);
+                setError("");
+                setNotice("");
+                try {
+                  const article = await generateNewsSiteArticle(id);
+                  setNotice(article ? "Статья для сайта готова — она на странице «Сайт»." : "Сейчас нечего писать.");
+                  await load();
+                } catch (e) {
+                  setError(msg(e));
+                } finally {
+                  setGenerating(false);
+                }
+              }}
+            >
+              {generating ? "Генерируем…" : "Статья для сайта сейчас"}
+            </button>
+          )}
           <button type="button" className="rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600" onClick={() => void load()}>Обновить</button>
         </div>
-        <p className="mb-3 text-xs text-slate-400">Открытые сюжеты потока по убыванию оценки. «Создать пост сейчас» берёт лучший из них и игнорирует расписание.</p>
+        <p className="mb-3 text-xs text-slate-400">Открытые сюжеты потока по убыванию оценки. «Создать пост сейчас» берёт лучший из них и игнорирует расписание. «Статья для сайта сейчас» обновляет растущую страницу или пишет новую из сюжета с достаточным числом изданий, не глядя на дневной лимит.</p>
         {stories.length === 0 ? (
           <p className="text-sm text-slate-400">Пока нет подходящих сюжетов: нужно подождать загрузки источников или снизить порог релевантности.</p>
         ) : (

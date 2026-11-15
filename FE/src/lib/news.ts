@@ -8,6 +8,9 @@ import type {
   NewsFlow,
   NewsPost,
   NewsPostStatus,
+  NewsSiteArticle,
+  NewsSiteEdit,
+  NewsSiteStatus,
   NewsSource,
   NewsStatus,
   NewsStory,
@@ -69,3 +72,15 @@ export const approveNewsPost = (id: number, scheduledAt?: string) =>
   request<NewsPost>(`${base}/posts/${id}/approve`, json("POST", scheduledAt ? { scheduled_at: scheduledAt } : {}));
 export const rejectNewsPost = (id: number) => request<NewsPost>(`${base}/posts/${id}/reject`, json("POST", {}));
 export const previewNewsPost = (id: number) => request<{ html: string }>(`${base}/posts/${id}/preview`);
+
+// Public site articles: a review queue separate from the Telegram posts.
+export const fetchNewsSiteArticles = (status: NewsSiteStatus | "" = "", flowID = 0, signal?: AbortSignal) => {
+  const query = new URLSearchParams({ limit: "100" });
+  if (status) query.set("status", status);
+  if (flowID) query.set("flow_id", String(flowID));
+  return request<NewsSiteArticle[]>(`${base}/site/articles?${query}`, { signal });
+};
+export const editNewsSiteArticle = (id: number, patch: NewsSiteEdit) => request<NewsSiteArticle>(`${base}/site/articles/${id}`, json("PATCH", patch));
+export const publishNewsSiteArticle = (id: number) => request<NewsSiteArticle>(`${base}/site/articles/${id}/publish`, json("POST", {}));
+export const rejectNewsSiteArticle = (id: number) => request<NewsSiteArticle>(`${base}/site/articles/${id}/reject`, json("POST", {}));
+export const generateNewsSiteArticle = (flowID: number) => request<NewsSiteArticle | null>(`${base}/flows/${flowID}/generate-site`, json("POST", {}));
