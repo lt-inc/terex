@@ -75,13 +75,14 @@ func ParseTranslations(content string, n int) ([]domain.WordTranslation, error) 
 
 // TranslateWords returns one RU+EN pair per spoken word, in order.
 func (c *Client) TranslateWords(ctx context.Context, words []string) (out []domain.WordTranslation, err error) {
+	c = c.forCall(ctx)
 	ctx, span := telemetry.Start(ctx, "llm translate words", attribute.String("llm.model", c.Model), attribute.Int("words", len(words)))
 	defer func() { telemetry.End(span, err) }()
 	if len(words) == 0 {
 		return nil, nil
 	}
 	if c.Key == "" {
-		return nil, fmt.Errorf("OPENROUTER_API_KEY is not set")
+		return nil, fmt.Errorf("%s is not set", c.keyEnv())
 	}
 	start := time.Now()
 	out = make([]domain.WordTranslation, 0, len(words))

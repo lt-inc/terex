@@ -188,6 +188,7 @@ type Cluster struct {
 
 type Status struct {
 	LLMReady       bool       `json:"llm_ready"`
+	LLMProvider    string     `json:"llm_provider"`
 	StockReady     bool       `json:"stock_ready"`
 	SecretKeyReady bool       `json:"secret_key_ready"`
 	Flows          int        `json:"flows"`

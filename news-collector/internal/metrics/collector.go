@@ -48,7 +48,7 @@ var (
 	dUnembed  = prometheus.NewDesc("news_oldest_unembedded_article_age_seconds", "Age of the oldest article still waiting for an embedding.", nil, nil)
 	dLastPub  = prometheus.NewDesc("news_last_post_published_timestamp_seconds", "Unix time of the latest published post, by flow.", []string{"flow"}, nil)
 	dDBUp     = prometheus.NewDesc("news_db_up", "1 when the state gauges could be read from the database.", nil, nil)
-	dLLMReady = prometheus.NewDesc("news_llm_ready", "1 when OPENROUTER_API_KEY is configured.", nil, nil)
+	dLLMReady = prometheus.NewDesc("news_llm_ready", "1 when the LLM keys (OpenRouter embeddings + chat provider) are configured.", nil, nil)
 	dKeyReady = prometheus.NewDesc("news_secret_key_ready", "1 when NEWS_SECRET_KEY is configured.", nil, nil)
 )
 

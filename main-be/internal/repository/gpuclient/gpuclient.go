@@ -38,6 +38,7 @@ func (c *Client) IngestGateway() workflow.IngestGateway {
 func (c *Client) StorageGateway() workflow.StorageGateway {
 	return workflow.NewStorageGatewayClient(c.conn)
 }
+func (c *Client) LLMGateway() workflow.LLMGateway { return workflow.NewLLMGatewayClient(c.conn) }
 
 func rpc(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, 15*time.Second)

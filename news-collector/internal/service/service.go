@@ -69,7 +69,11 @@ type Service struct {
 }
 
 func New(cfg Config, store *postgres.Store, feeds *feed.Client, pages *extract.Client, l *llm.Client, tg *telegram.Client, sealer *Sealer, log *slog.Logger) *Service {
-	return &Service{cfg: cfg, store: store, feeds: feeds, pages: pages, llm: l, tg: tg, sealer: sealer, log: log, now: time.Now}
+	s := &Service{cfg: cfg, store: store, feeds: feeds, pages: pages, llm: l, tg: tg, sealer: sealer, log: log, now: time.Now}
+	if l != nil {
+		l.Record = s.recordLLMUsage
+	}
+	return s
 }
 
 // WithImages enables stock photo providers (tried in order) and the image check/download. Both are optional.
@@ -117,6 +121,7 @@ func (s *Service) Healthy(started time.Time) bool {
 func (s *Service) tick(ctx context.Context) {
 	tctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	s.loadLLMSettings(tctx)
 	s.pipeMu.Lock()
 	err := s.observe("pipeline", func() error { return s.pipeline(tctx) })
 	s.pipeMu.Unlock()
@@ -193,6 +198,9 @@ func (s *Service) housekeeping(ctx context.Context) {
 	} else if n > 0 {
 		s.log.Info("old articles deleted", "count", n)
 	}
+	if err := s.store.CleanupLLMUsage(ctx, s.now().Add(-llmUsageRetention)); err != nil {
+		s.log.Warn("llm usage cleanup failed", "err", err)
+	}
 	if n, err := s.store.DeleteOrphanSiteImages(ctx, s.now().Add(-24*time.Hour)); err != nil {
 		s.log.Warn("site image cleanup failed", "err", err)
 	} else if n > 0 {
@@ -211,6 +219,7 @@ func (s *Service) Status(ctx context.Context) (domain.Status, error) {
 		return st, err
 	}
 	st.LLMReady = s.llm.Ready()
+	st.LLMProvider = s.llm.Current().Provider
 	st.StockReady = s.stockReady()
 	st.SecretKeyReady = s.sealer != nil
 	s.stateMu.Lock()

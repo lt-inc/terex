@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 	_ "time/tzdata"
@@ -89,10 +90,20 @@ func main() {
 
 	// Feed and article URLs are operator-supplied: the safe client refuses non-public addresses.
 	web := safehttp.New(30*time.Second, false)
+	chat := llm.New(os.Getenv("OPENROUTER_API_KEY"), env("OPENROUTER_MODEL", "openrouter/free"), env("NEWS_EMBEDDING_MODEL", "openai/text-embedding-3-small")).WithLogger(log)
+	// Both keys are loaded so the panel can switch providers at runtime; LLM_PROVIDER is the default.
+	chat.AnthropicKey, chat.AnthropicModel = os.Getenv("ANTHROPIC_API_KEY"), env("ANTHROPIC_MODEL", llm.DefaultAnthropicModel)
+	switch provider := strings.ToLower(strings.TrimSpace(env("LLM_PROVIDER", llm.ProviderOpenRouter))); provider {
+	case llm.ProviderOpenRouter:
+	case llm.ProviderAnthropic:
+		chat.Provider = llm.ProviderAnthropic
+	default:
+		fatal(log, "invalid LLM_PROVIDER: want openrouter or anthropic", "llm_provider", provider)
+	}
 	svc := service.New(cfg, store,
 		&feed.Client{HTTP: web},
 		&extract.Client{HTTP: web},
-		llm.New(os.Getenv("OPENROUTER_API_KEY"), env("OPENROUTER_MODEL", "openrouter/free"), env("NEWS_EMBEDDING_MODEL", "openai/text-embedding-3-small")).WithLogger(log),
+		chat,
 		telegram.New(os.Getenv("TELEGRAM_API_BASE")),
 		sealer, log).
 		WithImages([]images.Searcher{
@@ -115,7 +126,7 @@ func main() {
 		defer done()
 		_ = server.Shutdown(stop)
 	}()
-	log.Info("news collector started", "http", server.Addr, "llm_ready", os.Getenv("OPENROUTER_API_KEY") != "", "stock_photos", os.Getenv("PIXABAY_API_KEY") != "" || os.Getenv("PEXELS_API_KEY") != "", "secret_key_ready", sealer != nil, "tick", cfg.TickInterval.String())
+	log.Info("news collector started", "http", server.Addr, "llm_provider", chat.Provider, "llm_ready", chat.Ready(), "stock_photos", os.Getenv("PIXABAY_API_KEY") != "" || os.Getenv("PEXELS_API_KEY") != "", "secret_key_ready", sealer != nil, "tick", cfg.TickInterval.String())
 	if err = server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fatal(log, "http server failed")
 	}

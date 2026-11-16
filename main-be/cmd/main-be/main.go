@@ -21,6 +21,7 @@ import (
 	"terex/main-be/internal/repository/youtube"
 	"terex/main-be/internal/service/assets"
 	"terex/main-be/internal/service/jobs"
+	llmservice "terex/main-be/internal/service/llm"
 	"terex/main-be/internal/service/monitor"
 	"terex/main-be/internal/service/publish"
 	"terex/main-be/internal/service/storagelifecycle"
@@ -104,6 +105,7 @@ func run() error {
 	ytFlows := &ytflow.Service{Repo: store, Gateway: gpu.WorkflowGateway(), Feed: youtube.New(), Jobs: jobSvc,
 		Cfg: ytflow.Config{QuotaDaily: cfg.YTQuotaDaily, ReservePublish: cfg.YTQuotaReservePublish, ReserveStats: cfg.YTQuotaReserveStats, RSSEvery: cfg.YTRSSInterval}}
 	pubMgr.Titles = ytFlows
+	llmSvc := &llmservice.Service{Repo: store, Gateway: gpu.LLMGateway()}
 
 	twitchSvc := &twitchservice.Service{Repo: store, Gateway: gpu.IngestGateway(), Gpu: gpu}
 	monitorSvc := &twitchmonitor.Service{Repo: store, Flows: store, Diagnostics: twitchSvc, Collector: collector.NewMonitoring(cfg.CollectorURL, cfg.CollectorToken), AppURL: cfg.AppPublicURL, FlowsPerTick: cfg.TwitchMonitorFlowsPerTick}
@@ -119,6 +121,7 @@ func run() error {
 		TikTok:    tiktokSvc,
 		YouTube:   ytFlows,
 		Watermark: &watermarkservice.Service{Feed: youtube.New(), Frames: gpu.WorkflowGateway()},
+		LLM:       llmSvc,
 		News:      &thttp.NewsProxy{URL: cfg.NewsCollectorURL, Token: cfg.NewsCollectorToken}}
 	srv := &nethttp.Server{Addr: cfg.HTTPAddr, Handler: thttp.Traced(thttp.AccessLog(api.Router())), ReadHeaderTimeout: 10 * time.Second}
 
@@ -132,6 +135,7 @@ func run() error {
 	go cron.Every(ctx, "twitch storage cleanup", cfg.TwitchCleanupInterval, storageSvc)
 	go cron.Every(ctx, "twitch storage pressure", time.Minute, cron.Func(storageSvc.PressureTick))
 	go cron.Every(ctx, "twitch reset", cfg.TwitchResetInterval, cron.Func(resetSvc.Tick))
+	go cron.Every(ctx, "llm usage cleanup", 24*time.Hour, llmSvc)
 	listener, err := net.Listen("tcp", cfg.WorkflowGRPCAddr)
 	if err != nil {
 		return err
@@ -139,6 +143,7 @@ func run() error {
 	defer listener.Close()
 	coordinator := grpc.NewServer(grpc.StatsHandler(otelgrpc.NewServerHandler()))
 	workflow.RegisterCoordinatorServer(coordinator, flow)
+	workflow.RegisterLLMControlServer(coordinator, llmSvc)
 	defer coordinator.Stop()
 
 	errc := make(chan error, 1)

@@ -28,8 +28,11 @@ type Config struct {
 	AssemblyLocalReuse      bool
 	WhisperBin              string
 	WhisperModel            string
+	LLMProvider             string // openrouter (default) or anthropic
 	OpenRouterKey           string
 	OpenRouterModel         string
+	AnthropicKey            string
+	AnthropicModel          string
 	WorkersPerModule        int
 	UseNVENC                bool
 	ClipMinSec              float64  // highlights: hard lower bound for a clip (the LLM picks the length itself)
@@ -37,7 +40,7 @@ type Config struct {
 	MaxClips                int      // highlights: max clips per video
 	YamnetCmd               string   // YAMNet script command; empty disables audio-event hints
 	PromptTags              []string // which hints the LLM sees
-	LLMEffort               string   // OpenRouter reasoning effort.
+	LLMEffort               string   // reasoning effort for either provider.
 	LLMTimeout              time.Duration
 	LLMChunkChars           int
 	CoordinatorAddr         string
@@ -76,8 +79,11 @@ func Load() Config {
 		AssemblyLocalReuse:      env("ASSEMBLY_LOCAL_REUSE", "false") == "true",
 		WhisperBin:              env("WHISPER_BIN", "whisper"),
 		WhisperModel:            env("WHISPER_MODEL", "base"),
+		LLMProvider:             strings.ToLower(strings.TrimSpace(env("LLM_PROVIDER", "openrouter"))),
 		OpenRouterKey:           os.Getenv("OPENROUTER_API_KEY"),
 		OpenRouterModel:         env("OPENROUTER_MODEL", "openrouter/free"),
+		AnthropicKey:            os.Getenv("ANTHROPIC_API_KEY"),
+		AnthropicModel:          env("ANTHROPIC_MODEL", "claude-opus-5-5"),
 		WorkersPerModule:        envInt("WORKERS_PER_MODULE", 1),
 		UseNVENC:                env("USE_NVENC", "false") == "true",
 		ClipMinSec:              envFloat("CLIP_MIN_SEC", 15),

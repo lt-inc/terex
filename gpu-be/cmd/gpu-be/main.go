@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"terex/gpu-be/internal/repository/ffmpeg"
 	"terex/gpu-be/internal/repository/jobstate"
 	"terex/gpu-be/internal/repository/llm"
+	"terex/gpu-be/internal/repository/llmcontrol"
 	"terex/gpu-be/internal/repository/mediaguard"
 	"terex/gpu-be/internal/repository/minio"
 	"terex/gpu-be/internal/repository/whisper"
@@ -29,6 +31,7 @@ import (
 	"terex/gpu-be/internal/service/candidate"
 	"terex/gpu-be/internal/service/googleauth"
 	"terex/gpu-be/internal/service/ingestgateway"
+	"terex/gpu-be/internal/service/llmstatus"
 	"terex/gpu-be/internal/service/preproc"
 	"terex/gpu-be/internal/service/publisher"
 	"terex/gpu-be/internal/service/publishworker"
@@ -42,6 +45,7 @@ import (
 	tamqp "terex/gpu-be/internal/transport/amqp"
 	tgrpc "terex/gpu-be/internal/transport/grpc"
 	"terex/proto/amqpx"
+	"terex/proto/llmctl"
 	"terex/proto/telemetry"
 	"terex/proto/workflow"
 )
@@ -122,7 +126,13 @@ func run() error {
 	downloader := ytdlp.New()
 	downloader.CookiesFile, downloader.Proxy, downloader.JSRuntime = cfg.YtdlpCookiesFile, cfg.YtdlpProxy, cfg.YtdlpJSRuntime
 
-	llmClient := newLLM(cfg)
+	llmClient, err := newLLM(cfg)
+	if err != nil {
+		return err
+	}
+	llmCtl := llmcontrol.New(workflow.NewLLMControlClient(coordConn), llmctl.ScopeClips)
+	llmClient.Settings, llmClient.Record = llmCtl.Settings, llmCtl.Record
+	go llmCtl.Run(ctx)
 	svcs := tamqp.Services{
 		Preproc: &preproc.Service{Store: store, Dl: downloader, Media: media, Broker: br, Rep: rep, TmpDir: cfg.TmpDir, Resources: resources},
 		Candidate: &candidate.Service{Store: store, STT: stt, LLM: llmClient, Translator: llmClient, Audio: acoustic,
@@ -144,6 +154,7 @@ func run() error {
 	workflow.RegisterIngestGatewayServer(gs, &ingestgateway.Service{Store: store, Media: media, TmpDir: cfg.TmpDir, Reset: resetGate, Resources: resources})
 	workflow.RegisterResetGatewayServer(gs, resetGate)
 	workflow.RegisterStorageGatewayServer(gs, &storagecleanup.Service{Store: store})
+	workflow.RegisterLLMGatewayServer(gs, &llmstatus.Service{Keys: llmClient.Keys, Defaults: llmClient.Defaults})
 	go func() { _ = gs.Serve(lis) }()
 	slog.Info("gpu-be started", "grpc", cfg.GRPCAddr, "twitch_render_fast_path", cfg.TwitchRenderFastPath, "assembly_local_reuse", cfg.AssemblyLocalReuse, "ffmpeg_threads", cfg.FFmpegThreads, "encoding_slots", 1, "verification_slots", 1, "media_scratch_budget_bytes", cfg.MediaScratchBudgetBytes, "media_min_free_bytes", cfg.MediaMinFreeBytes)
 
@@ -154,9 +165,20 @@ func run() error {
 	return <-errc
 }
 
-func newLLM(cfg config.Config) *llm.Client {
+func newLLM(cfg config.Config) (*llm.Client, error) {
+	defaults := llmctl.Settings{Provider: cfg.LLMProvider, OpenRouterModel: cfg.OpenRouterModel, AnthropicModel: cfg.AnthropicModel, Effort: cfg.LLMEffort}
+	if _, err := defaults.Normalize(); err != nil {
+		return nil, fmt.Errorf("LLM_PROVIDER/LLM_REASONING_EFFORT: %w", err)
+	}
 	c := llm.New(cfg.OpenRouterKey, cfg.OpenRouterModel)
+	if cfg.LLMProvider == llm.ProviderAnthropic {
+		c = llm.NewAnthropic(cfg.AnthropicKey, cfg.AnthropicModel)
+	}
 	c.Effort, c.ChunkChars = cfg.LLMEffort, cfg.LLMChunkChars
 	c.HTTP.Timeout = cfg.LLMTimeout
-	return c
+	c.Keys = map[string]string{llm.ProviderOpenRouter: cfg.OpenRouterKey, llm.ProviderAnthropic: cfg.AnthropicKey}
+	c.Defaults = defaults
+	slog.Info("llm configured", "provider", c.Provider, "model", c.Model, "openrouter_key_set", cfg.OpenRouterKey != "",
+		"anthropic_key_set", cfg.AnthropicKey != "", "reasoning_effort", c.Effort)
+	return c, nil
 }

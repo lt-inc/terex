@@ -191,7 +191,7 @@ export default function FlowEditor({ initial, onSave, saving }: { initial?: News
           <label className="text-xs text-slate-400">Длина поста, символов
             <input className={input} type="number" min={200} max={3500} value={flow.max_chars} onChange={num("max_chars")} />
           </label>
-          <label className="text-xs text-slate-400 sm:col-span-2">Модель OpenRouter (необязательно)
+          <label className="text-xs text-slate-400 sm:col-span-2">Модель (необязательно; id OpenRouter вида vendor/model или Anthropic вида claude-…)
             <input className={input} value={flow.model} onChange={(e) => set("model", e.target.value.trim())} placeholder="по умолчанию из настроек сервиса" />
           </label>
           <label className="text-xs text-slate-400 sm:col-span-3">Стиль и пожелания

@@ -116,7 +116,7 @@ ALTER TABLE news_collector.posts
  ADD COLUMN IF NOT EXISTS image_credit text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS image_credit_url text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS image_query text NOT NULL DEFAULT '';
-` + siteMigration
+` + siteMigration + llmMigration
 
 func (s *Store) Migrate(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)

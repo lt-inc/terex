@@ -88,6 +88,11 @@ const ADMIN_GROUPS = [
       { href: "/admin/news/channels", label: "Telegram-каналы" },
     ],
   },
+  {
+    key: "ai",
+    label: "AI",
+    links: [{ href: "/admin/ai", label: "Модели и расход" }],
+  },
 ];
 
 const activePath = (pathname: string, href: string) =>

@@ -71,7 +71,7 @@ GPU_RUNTIME_BASE=nvidia/cuda:12.4.1-runtime-ubuntu22.04 USE_NVENC=true \
   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --build
 ```
 
-Set `OPENROUTER_API_KEY` for highlights mode. Locally gpu-be runs on CPU (`ubuntu:22.04`, whisper `base`).
+Set `OPENROUTER_API_KEY` for highlights mode (or `LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY`). Locally gpu-be runs on CPU (`ubuntu:22.04`, whisper `base`).
 
 Tests: `cd main-be && go test ./...`, `cd gpu-be && go test ./...`, `cd stats-collector && go test ./...`, `cd news-collector && go test ./...`. Regenerate gRPC: `cd proto && buf generate` (needs `buf`, `protoc-gen-go`, `protoc-gen-go-grpc` in PATH).
 
@@ -83,7 +83,7 @@ Tests: `cd main-be && go test ./...`, `cd gpu-be && go test ./...`, `cd stats-co
    - `energy:spike` — the sentence is ≥ 6 dB louder than the **median of the previous 45 s** of sentences (needs ≥ 3 earlier sentences): "the speaker raised their voice", works in a loud video too.
    - YAMNet audio events (one pass of `gpu-be/tools/yamnet.py`, `YAMNET_CMD`; probability ≥ max(video p90, floor)): `laugh` (laughter/applause/cheering within 0.3 s before … 2 s after the sentence end, floor 0.30), `shout` (shout/yell/scream during the sentence, floor 0.25), `gasp` (gasp 0.3 s before … 1.5 s after the end, floor 0.25), `music` (music/singing under the speech, mean ≥ 0.5; skipped entirely if it covers > 60 % of the video, since then it is background, not a signal). YAMNet also yields a `silence` score; it is parsed but not used as a tag. If YAMNet is unavailable the hints are skipped with a warning.
    - `fast` — words/sec ≥ p90; `pause_before` — gap ≥ 0.7 s and ≥ p90.
-3. **LLM** (OpenRouter, prompt in `gpu-be/internal/repository/llm/llm.go`) gets the numbered sentences with hints and returns clips as `{from, to}` **sentence ids** + title + hashtags. It chooses the length itself (complete thought / setup + payoff) within `CLIP_MIN_SEC`..`CLIP_MAX_SEC` (15..180 s) and at most `MAX_CLIPS`.
+3. **LLM** (OpenRouter by default, Anthropic with `LLM_PROVIDER=anthropic`; prompt in `gpu-be/internal/repository/llm/llm.go`) gets the numbered sentences with hints and returns clips as `{from, to}` **sentence ids** + title + hashtags. It chooses the length itself (complete thought / setup + payoff) within `CLIP_MIN_SEC`..`CLIP_MAX_SEC` (15..180 s) and at most `MAX_CLIPS`.
    Reasoning models (e.g. `stealth/space-bunny-alpha`, reasoning is mandatory and defaults to `max`) can think for minutes while OpenRouter streams blank keep-alive lines — set `LLM_REASONING_EFFORT=medium` (and `LLM_TIMEOUT` if needed); `LLM_CHUNK_CHARS` can be raised for large-context models.
    Resilience: transient failures (empty/whitespace-only body — OpenRouter keep-alive without a result, invalid/truncated JSON, HTTP 408/429/5xx, provider timeout errors) are retried up to 3 times with 3 s/6 s pauses; permanent ones (401, 400 "model does not support json_object", …) fail at once with the provider's message. A transcript over ~80k prompt characters (~25k tokens) is split into consecutive chunks (one request each, picks interleaved by rank), so a long video is not one giant request.
 4. **ResolvePicks** (`service/candidate/picks.go`) validates the answer: bad ids dropped, length forced into the limits by trimming/extending whole sentences, overlaps dropped (LLM order = quality), timestamps = word bounds + a small pad that never reaches the neighbouring sentence (`laugh` keeps up to 1.5 s of the reaction). No valid clips → the stage fails (`fail_place=candidate`).
@@ -119,12 +119,13 @@ Tests: `cd main-be && go test ./...`, `cd gpu-be && go test ./...`, `cd stats-co
 | Clips | `GET /clips?approval=pending\|approved\|rejected`, `POST /clips/{id}/approve\|reject` |
 | Watermark editor | `POST /watermark/frames` `{url}` (channel or video link) → stills of the channel's newest video (data URLs) + regions the detector suggests |
 | YouTube flows | `/youtube/flows`, `/flows/{id}/{run,sources,candidates}`, `/youtube/quota`; see `docs/YOUTUBE-FLOWS.ru.md` |
+| AI | `GET /llm` (clips scope: panel choice, effective provider/model, gpu-be keys + OpenRouter key spend), `PUT /llm/settings` `{provider, openrouter_model, anthropic_model, effort}`, `GET /llm/usage?days=N` (per day × service × operation × provider × model), `GET /llm/models` (OpenRouter list, cached 1 h); the news scope is the same API at `/api/news/llm*` |
 | News | `/api/news/*` is proxied to news-collector (`NEWS_COLLECTOR_URL`, bearer `NEWS_SERVICE_TOKEN`): sources, Telegram channels, flows, posts; see `docs/NEWS-COLLECTOR.ru.md` |
 | Health | `GET /healthz` |
 
 ## Database (PostgreSQL `main`, goose migration `main-be/migrations/001_init.sql`)
 
-`yt_flows`, `yt_flow_sources`, `yt_candidates`, `yt_uses`, `yt_quota`, `yt_quota_breaker` (YouTube flows, migration `021`) · `accounts`, `banners`, `backgrounds` (name, note, bucket, file_name) · `channels` (yt_channel_id, approve_mode, enabled, spec jsonb) · `seen_videos` · `jobs` (slice_mode `highlights|full`, approve_mode, status `pending|queued|processing|done|failed`, fail_place) · `sub_jobs` (banner variant + accounts + schedule + step) · `clips` (bucket/object, banner_object, idx, approval) · `publications` (clip × account, status `scheduled|sent|published|failed`).
+`llm_settings`, `llm_usage` (runtime LLM switch, migration `025`, usage kept 400 days) · `yt_flows`, `yt_flow_sources`, `yt_candidates`, `yt_uses`, `yt_quota`, `yt_quota_breaker` (YouTube flows, migration `021`) · `accounts`, `banners`, `backgrounds` (name, note, bucket, file_name) · `channels` (yt_channel_id, approve_mode, enabled, spec jsonb) · `seen_videos` · `jobs` (slice_mode `highlights|full`, approve_mode, status `pending|queued|processing|done|failed`, fail_place) · `sub_jobs` (banner variant + accounts + schedule + step) · `clips` (bucket/object, banner_object, idx, approval) · `publications` (clip × account, status `scheduled|sent|published|failed`).
 
 Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.idx × publish_step` minutes. Banner variants: each distinct sub-job banner is rendered as its own clip set; a clip is published by the sub-job whose banner matches.
 
@@ -142,6 +143,7 @@ Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.i
 | `STATE_DIR`, `TMP_DIR` | gpu-be | `/data/state`, `/tmp/terex` |
 | `WHISPER_BIN`, `WHISPER_MODEL` | gpu-be | `whisper`, `base` |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | gpu-be | — , `openrouter/free` |
+| `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | gpu-be, news-collector | `openrouter` (or `anthropic`), — , `claude-opus-5-5`; these are only defaults: the panel tab *AI* (`/admin/ai`) switches provider/model/effort at runtime (a provider needs its key in env); gpu-be sends `LLM_REASONING_EFFORT` to either provider; news embeddings always use OpenRouter |
 | `LLM_REASONING_EFFORT`, `LLM_TIMEOUT`, `LLM_CHUNK_CHARS` | gpu-be | `medium`, `240s`, `80000` |
 | `WORKERS_PER_MODULE`, `USE_NVENC` | gpu-be | `1`, `false` |
 | `YTDLP_PROXY`, `YTDLP_COOKIES_FILE`, `YTDLP_JS_RUNTIME` | gpu-be | empty ×3. Proxy URL for yt-dlp only (`--proxy`, may hold credentials; a residential one gets past the bot check that datacenter IPs hit; empty = the process `HTTPS_PROXY`). Cookies.txt of a logged-in YouTube session (copied per run, so a read-only secret mount is fine; a missing file = no cookies, with a warning) for "Sign in to confirm you're not a bot"; JS runtime name (`node`, `deno`) for yt-dlp's YouTube extraction |
@@ -167,7 +169,8 @@ not here.
 
 ## FE notes
 
-- Sidebar groups: Jobs, Accounts, Banners, Backgrounds, **Channels**, **Clips**, Twitch, **YouTube**, **News**, plus external service links.
+- Sidebar groups: Jobs, Accounts, Banners, Backgrounds, **Channels**, **Clips**, Twitch, **YouTube**, **News**, **AI**, plus external service links.
+- **AI** (`/admin/ai`): provider (OpenRouter/Anthropic), model and reasoning effort for clips (gpu-be, stored in main-be `llm_settings`) and news (news-collector `news_collector.llm_settings`), plus a usage dashboard. gpu-be reads the choice from main-be over the coordinator gRPC (`LLMControl`, cached 30 s, last value kept if main-be is down, env otherwise) and reports one `llm_usage` row per request; news-collector re-reads its row every tick. Cost: OpenRouter's `usage.cost` from the response, Anthropic by the list price in `proto/llmctl`; the OpenRouter key's daily/weekly/monthly spend and credits come from `/api/v1/key` and `/api/v1/credits`.
 - Upload pages (banners/backgrounds) do presign → browser `PUT` to MinIO → register; they keep a localStorage draft.
 - Removed with the Go rewrite: warmup jobs and "capture auth via noVNC" (no backend yet).
 - FE → MinIO needs CORS (MinIO default allows all origins).
