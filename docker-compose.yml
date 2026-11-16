@@ -110,8 +110,11 @@ services:
       S3_SECRET_KEY: minioadmin
       STATE_DIR: /data/state
       WHISPER_MODEL: ${WHISPER_MODEL:-base}
+      LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}   # openrouter | anthropic
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openrouter/free}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-opus-5-5}
       LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-medium}
       USE_NVENC: ${USE_NVENC:-false}
       CLIP_MIN_SEC: ${CLIP_MIN_SEC:-15}          # highlights: LLM picks the clip length inside [min, max]

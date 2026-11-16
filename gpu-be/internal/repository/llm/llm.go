@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"terex/gpu-be/internal/domain"
+	"terex/proto/llmctl"
 	"terex/proto/telemetry"
 )
 
@@ -27,22 +28,63 @@ const (
 	maxChunkChars = 80000
 )
 
-// Client asks an OpenRouter model to pick clips from annotated transcript sentences.
+// Client asks an LLM (OpenRouter or Anthropic, see Provider) to pick clips from annotated transcript sentences.
 type Client struct {
-	Key     string
-	Model   string
-	HTTP    *http.Client
-	URL     string        // default: OpenRouter chat completions
-	Backoff time.Duration // pause between retries (attempt * Backoff)
-	// Effort is the OpenRouter reasoning effort (low|medium|high|xhigh|max). Reasoning models default
-	// to a high effort and can think for minutes; picking clips needs little. Empty = do not send.
+	Provider string // ProviderOpenRouter (default) or ProviderAnthropic
+	Key      string
+	Model    string
+	HTTP     *http.Client
+	URL      string        // default: OpenRouter chat completions; for Anthropic empty = the SDK default
+	Backoff  time.Duration // pause between retries (attempt * Backoff)
+	// Effort is the reasoning effort (low|medium|high|xhigh|max): OpenRouter reasoning.effort, Anthropic
+	// output_config.effort. Reasoning models default to a high effort and can think for minutes; picking clips needs little. Empty = do not send.
 	Effort string
 	// ChunkChars is the max prompt characters per request (default maxChunkChars).
 	ChunkChars int
+
+	// Runtime switch (optional). Keys holds the key of every configured provider, Defaults the env choice;
+	// Settings returns the panel's choice (nil = env only), Record receives one record per request.
+	Keys     map[string]string
+	Defaults llmctl.Settings
+	Settings func(context.Context) *llmctl.Settings
+	Record   func(context.Context, llmctl.Usage)
 }
 
 func New(key, model string) *Client {
-	return &Client{Key: key, Model: model, HTTP: &http.Client{Timeout: 180 * time.Second}, URL: openRouterURL, Backoff: 3 * time.Second, ChunkChars: maxChunkChars}
+	return &Client{Provider: ProviderOpenRouter, Key: key, Model: model, HTTP: &http.Client{Timeout: 180 * time.Second}, URL: openRouterURL, Backoff: 3 * time.Second, ChunkChars: maxChunkChars}
+}
+
+// forCall returns the client configured for the panel's current provider/model. A copy, so concurrent
+// jobs never see each other's choice; without a Settings source the env configuration is used as is.
+func (c *Client) forCall(ctx context.Context) *Client {
+	if c.Settings == nil {
+		return c
+	}
+	s := c.Defaults
+	if p := c.Settings(ctx); p != nil {
+		s = p.Merge(c.Defaults)
+	}
+	cp := *c
+	cp.Provider, cp.Key, cp.Model, cp.Effort = s.Provider, c.Keys[s.Provider], s.Model(), s.Effort
+	if s.Provider != c.Provider { // the configured URL belongs to the env provider
+		cp.URL = openRouterURL
+		if s.Provider == ProviderAnthropic {
+			cp.URL = ""
+		}
+	}
+	return &cp
+}
+
+// record reports one request; cost is nil when unknown.
+func (c *Client) record(ctx context.Context, operation, model string, in, out int64, cost *float64, ok bool) {
+	if c.Record == nil {
+		return
+	}
+	if model == "" {
+		model = c.Model
+	}
+	c.Record(ctx, llmctl.Usage{At: time.Now().UTC(), Service: "gpu-be", Operation: operation, Provider: c.Provider, Model: model,
+		InputTokens: in, OutputTokens: out, CostUSD: cost, OK: ok})
 }
 
 // promptTemplate: the model chooses clip length itself (within hard limits) and picks by sentence
@@ -184,14 +226,19 @@ func (c *Client) once(ctx context.Context, operation string, body []byte) (conte
 	if err != nil {
 		slog.WarnContext(ctx, "openrouter request", "service", "gpu-be", "operation", operation,
 			"model", c.Model, "status", "transport_error", "took", time.Since(start).Round(time.Millisecond), "err", err)
+		c.record(ctx, operation, "", 0, 0, nil, false)
 		return "", ctx.Err() == nil, err // network error / client timeout: retry unless we are shutting down
 	}
 	defer resp.Body.Close()
 	raw, rerr := io.ReadAll(resp.Body)
 	var meta struct {
+		Model string     `json:"model"`
 		Usage tokenUsage `json:"usage"`
 	}
 	_ = json.Unmarshal(bytes.TrimSpace(raw), &meta)
+	defer func() {
+		c.record(ctx, operation, meta.Model, int64(meta.Usage.PromptTokens), int64(meta.Usage.CompletionTokens), meta.Usage.Cost, err == nil)
+	}()
 	args := []any{"service", "gpu-be", "operation", operation, "model", c.Model, "status", resp.StatusCode,
 		"took", time.Since(start).Round(time.Millisecond), "body_bytes", len(raw)}
 	if meta.Usage.PromptTokens > 0 || meta.Usage.CompletionTokens > 0 || meta.Usage.TotalTokens > 0 {
@@ -234,9 +281,10 @@ func ifErr(err error) string {
 
 // complete sends the prompt, retrying transient failures with a growing pause.
 type tokenUsage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int      `json:"prompt_tokens"`
+	CompletionTokens int      `json:"completion_tokens"`
+	TotalTokens      int      `json:"total_tokens"`
+	Cost             *float64 `json:"cost"` // USD, OpenRouter usage accounting
 }
 
 func (c *Client) complete(ctx context.Context, operation, prompt string) (string, error) {
@@ -245,20 +293,25 @@ func (c *Client) complete(ctx context.Context, operation, prompt string) (string
 		"messages":        []map[string]string{{"role": "user", "content": prompt}},
 		"response_format": map[string]string{"type": "json_object"},
 		"stream":          false,
+		"usage":           map[string]bool{"include": true},
 	}
 	if c.Effort != "" {
 		req["reasoning"] = map[string]string{"effort": c.Effort}
 	}
 	body, _ := json.Marshal(req)
+	send := func() (string, bool, error) { return c.once(ctx, operation, body) }
+	if c.Provider == ProviderAnthropic {
+		send = func() (string, bool, error) { return c.onceAnthropic(ctx, operation, prompt) }
+	}
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		start := time.Now()
-		content, transient, err := c.once(ctx, operation, body)
+		content, transient, err := send()
 		if err == nil {
 			return content, nil
 		}
 		lastErr = err
-		slog.WarnContext(ctx, "llm request failed", "model", c.Model, "attempt", attempt, "of", maxAttempts,
+		slog.WarnContext(ctx, "llm request failed", "provider", c.Provider, "model", c.Model, "attempt", attempt, "of", maxAttempts,
 			"prompt_chars", len(prompt), "took", time.Since(start).Round(time.Millisecond), "retry", transient && attempt < maxAttempts, "err", err)
 		if !transient || attempt == maxAttempts {
 			break
@@ -311,10 +364,11 @@ func mergeRoundRobin(lists [][]domain.Pick) []domain.Pick {
 }
 
 func (c *Client) Find(ctx context.Context, sents []domain.Sentence, lim domain.ClipLimits) (picks []domain.Pick, err error) {
+	c = c.forCall(ctx)
 	ctx, span := telemetry.Start(ctx, "llm find highlights", attribute.String("llm.model", c.Model), attribute.Int("sentences", len(sents)))
 	defer func() { telemetry.End(span, err) }()
 	if c.Key == "" {
-		return nil, fmt.Errorf("OPENROUTER_API_KEY is not set")
+		return nil, fmt.Errorf("%s is not set", c.keyEnv())
 	}
 	start := time.Now()
 
@@ -331,7 +385,7 @@ func (c *Client) Find(ctx context.Context, sents []domain.Sentence, lim domain.C
 	lists := make([][]domain.Pick, 0, len(chunks))
 	for i, ch := range chunks {
 		prompt := BuildPrompt(ch, chunkLim)
-		slog.InfoContext(ctx, "llm request", "model", c.Model, "reasoning_effort", c.Effort, "timeout", c.HTTP.Timeout, "chunk", i+1, "of", len(chunks), "sentences", len(ch), "prompt_chars", len(prompt))
+		slog.InfoContext(ctx, "llm request", "provider", c.Provider, "model", c.Model, "reasoning_effort", c.Effort, "timeout", c.HTTP.Timeout, "chunk", i+1, "of", len(chunks), "sentences", len(ch), "prompt_chars", len(prompt))
 		var (
 			p       []domain.Pick
 			content string

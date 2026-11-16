@@ -13,6 +13,7 @@ import (
 	"terex/main-be/internal/domain"
 	"terex/main-be/internal/service/assets"
 	"terex/main-be/internal/service/jobs"
+	llmservice "terex/main-be/internal/service/llm"
 	"terex/main-be/internal/service/monitor"
 	"terex/main-be/internal/service/publish"
 	"terex/main-be/internal/service/storagelifecycle"
@@ -39,6 +40,7 @@ type API struct {
 	TikTok    *tiktokservice.Service
 	YouTube   *ytflow.Service
 	Watermark *watermarkservice.Service
+	LLM       *llmservice.Service
 }
 
 func (a *API) Router() http.Handler {
@@ -59,6 +61,12 @@ func (a *API) Router() http.Handler {
 			r.Post("/publications/{id}/tiktok/retry-after-absence", a.tikTokRetryAfterAbsence)
 		}
 		r.Handle("/news/*", a.News)
+		if a.LLM != nil {
+			r.Get("/llm", a.llmOverview)
+			r.Put("/llm/settings", a.saveLLMSettings)
+			r.Get("/llm/usage", a.llmUsage)
+			r.Get("/llm/models", a.llmModels)
+		}
 		if a.YouTube != nil {
 			r.Get("/youtube/flows", a.ytFlows)
 			r.Post("/youtube/flows", a.saveYTFlow)

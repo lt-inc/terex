@@ -58,7 +58,7 @@ export default function NewsFlowsPage() {
       {status && (
         <section className="rounded-xl border border-slate-700 bg-slate-800 p-4 text-sm text-slate-300">
           <p>
-            {status.llm_ready ? "LLM подключена" : <span className="text-red-400">Не задан OPENROUTER_API_KEY — генерация и кластеризация остановлены</span>}
+            {status.llm_ready ? `LLM подключена (${status.llm_provider || "openrouter"})` : <span className="text-red-400">Не заданы ключи LLM (OPENROUTER_API_KEY для эмбеддингов, ANTHROPIC_API_KEY при LLM_PROVIDER=anthropic) — генерация и кластеризация остановлены</span>}
             {" · "}Статей за сутки: {status.articles_24h}
             {" · "}Ждут эмбеддинга: {status.unembedded}
             {" · "}Черновиков на ревью: {status.pending_posts}

@@ -106,7 +106,7 @@ export const POST_STATUS_STYLE: Record<NewsPostStatus, string> = {
 // Why a flow is not producing posts, in the order an operator should fix it.
 export function flowBlockers(flow: NewsFlow, llmReady: boolean): string[] {
   const out: string[] = [];
-  if (!llmReady) out.push("Не настроен OPENROUTER_API_KEY — генерация остановлена.");
+  if (!llmReady) out.push("Не настроены ключи LLM (OPENROUTER_API_KEY, при LLM_PROVIDER=anthropic ещё ANTHROPIC_API_KEY) — генерация остановлена.");
   if (flow.channel_id == null && !flow.site_enabled) out.push("Не выбран Telegram-канал и не включён сайт.");
   if (flow.source_ids.length === 0) out.push("Не выбраны источники.");
   if (!flow.enabled) out.push("Поток выключен.");

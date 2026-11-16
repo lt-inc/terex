@@ -182,6 +182,7 @@ export interface NewsArticle {
 
 export interface NewsStatus {
   llm_ready: boolean;
+  llm_provider?: string;
   stock_ready: boolean;
   secret_key_ready: boolean;
   flows: number;

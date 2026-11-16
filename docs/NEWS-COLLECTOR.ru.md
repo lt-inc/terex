@@ -152,6 +152,7 @@ RSS / Google News → извлечение текста → дедуп → эм�
 | `OPENROUTER_API_KEY` | news-collector | пусто: без него нет эмбеддингов и генерации |
 | `PIXABAY_API_KEY`, `PEXELS_API_KEY` | news-collector | пусто: фото из интернета выключены. Pixabay выдаёт ключ сразу после регистрации (pixabay.com/api/docs); Pexels сейчас ключи не выдаёт |
 | `OPENROUTER_MODEL`, `NEWS_EMBEDDING_MODEL` | news-collector | `openrouter/free`, `openai/text-embedding-3-small` |
+| `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | news-collector | `openrouter`: генерация через OpenRouter; `anthropic`: генерация постов и статей через Anthropic (`claude-opus-5-5`), эмбеддинги всё равно через OpenRouter. Модель потока вида `vendor/model` при `anthropic` заменяется на модель Anthropic по умолчанию, id Anthropic при `openrouter` — на модель OpenRouter по умолчанию. Это значения по умолчанию: вкладка панели *AI* (`/admin/ai`) переключает провайдера, модель и effort на лету (`news_collector.llm_settings`, перечитывается каждый тик), расход пишется в `news_collector.llm_usage` |
 | `NEWS_TICK_INTERVAL` | news-collector | `1m` (не меньше 10s) |
 | `NEWS_CLUSTER_THRESHOLD`, `NEWS_COVERED_THRESHOLD` | news-collector | `0.72`, `0.85` |
 | `HTTP_ADDR`, `TELEGRAM_API_BASE` | news-collector | `:8080`, `https://api.telegram.org` |

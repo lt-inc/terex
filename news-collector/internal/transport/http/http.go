@@ -41,6 +41,9 @@ func Handler(a *API) http.Handler {
 	mux.Handle("GET /metrics", promhttp.Handler())
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/status", a.status)
+	api.HandleFunc("GET /api/llm", a.llmOverview)
+	api.HandleFunc("PUT /api/llm/settings", a.saveLLMSettings)
+	api.HandleFunc("GET /api/llm/usage", a.llmUsage)
 
 	api.HandleFunc("GET /api/sources", a.listSources)
 	api.HandleFunc("POST /api/sources", a.saveSource)
