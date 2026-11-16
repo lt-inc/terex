@@ -1,4 +1,4 @@
-import type { NewsFlow, NewsImageMode, NewsPostStatus } from "@/types/news";
+import type { NewsFlow, NewsImageMode, NewsPostStatus, NewsSiteStatus } from "@/types/news";
 
 export const DEFAULT_NEWS_FLOW: Omit<NewsFlow, "id"> = {
   name: "",
@@ -25,6 +25,14 @@ export const DEFAULT_NEWS_FLOW: Omit<NewsFlow, "id"> = {
   use_hashtags: true,
   footer: "",
   source_ids: [],
+  site_enabled: false,
+  site_section: "",
+  site_section_title: "",
+  site_telegram_url: "",
+  site_approve_mode: "by_approve",
+  site_per_day: 5,
+  site_min_sources: 2,
+  site_prompt: "",
   last_generated_at: null,
   last_error: "",
 };
@@ -42,6 +50,8 @@ export const NEWS_TIMEZONES = [
   "America/New_York",
   "UTC",
 ];
+
+export const SITE_SECTION_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 function whole(value: unknown, min: number, max: number): boolean {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
@@ -61,7 +71,16 @@ export function validateNewsFlow(flow: Omit<NewsFlow, "id"> | NewsFlow): string 
   if (!whole(flow.max_chars, 200, 3500)) return "Длина поста: 200–3500 символов.";
   if (flow.footer.length > 300) return "Подпись внизу: не длиннее 300 символов.";
   if (/\s/.test(flow.model.trim())) return "Идентификатор модели не должен содержать пробелов.";
-  if (flow.enabled && flow.channel_id == null) return "Выберите Telegram-канал, прежде чем включать поток.";
+  const section = flow.site_section.trim().toLowerCase();
+  if (section && !SITE_SECTION_RE.test(section)) return "Раздел сайта: 1–40 символов, латиница a–z, цифры и дефисы.";
+  if (flow.site_section_title.trim().length > 80) return "Название раздела сайта: не длиннее 80 символов.";
+  const tg = flow.site_telegram_url.trim();
+  if (tg && (!tg.startsWith("https://t.me/") || tg.length > 200)) return "Ссылка на Telegram для сайта должна начинаться с https://t.me/.";
+  if (!whole(flow.site_per_day, 1, 50)) return "Статей для сайта в день: от 1 до 50.";
+  if (!whole(flow.site_min_sources, 1, 20)) return "Минимум изданий для статьи на сайте: от 1 до 20.";
+  if (flow.site_prompt.trim().length > 2000) return "Пожелания к статьям сайта: не длиннее 2000 символов.";
+  if (flow.site_enabled && (!section || !flow.site_section_title.trim())) return "Укажите раздел сайта и его название, прежде чем включать сайт.";
+  if (flow.enabled && flow.channel_id == null && !flow.site_enabled) return "Выберите Telegram-канал или включите сайт, прежде чем включать поток.";
   if (flow.enabled && flow.source_ids.length === 0) return "Выберите хотя бы один источник, прежде чем включать поток.";
   return null;
 }
@@ -88,7 +107,7 @@ export const POST_STATUS_STYLE: Record<NewsPostStatus, string> = {
 export function flowBlockers(flow: NewsFlow, llmReady: boolean): string[] {
   const out: string[] = [];
   if (!llmReady) out.push("Не настроен OPENROUTER_API_KEY — генерация остановлена.");
-  if (flow.channel_id == null) out.push("Не выбран Telegram-канал.");
+  if (flow.channel_id == null && !flow.site_enabled) out.push("Не выбран Telegram-канал и не включён сайт.");
   if (flow.source_ids.length === 0) out.push("Не выбраны источники.");
   if (!flow.enabled) out.push("Поток выключен.");
   return out;
@@ -148,6 +167,62 @@ export function parseMarkup(text: string): Block[] {
     }
   }
   return blocks;
+}
+
+// Site article helpers -------------------------------------------------------------------------
+
+export const SITE_STATUS_LABEL: Record<NewsSiteStatus, string> = {
+  draft: "На ревью",
+  published: "На сайте",
+  rejected: "Снята",
+};
+
+export const SITE_STATUS_STYLE: Record<NewsSiteStatus, string> = {
+  draft: "bg-amber-500/15 text-amber-300",
+  published: "bg-emerald-500/15 text-emerald-300",
+  rejected: "bg-slate-600/40 text-slate-300",
+};
+
+// The collector cuts these, so the form warns before the text is silently shortened.
+export const SITE_TITLE_MAX = 110;
+export const SITE_DESCRIPTION_MAX = 170;
+
+export type SiteBlock = Block | { kind: "heading"; inlines: Inline[] };
+
+// Site body markup = post markup plus "## " subheadings (any "#" run is a subheading, as in the collector).
+export function parseSiteMarkup(text: string): SiteBlock[] {
+  const out: SiteBlock[] = [];
+  let run: string[] = [];
+  const flush = () => {
+    if (run.length) out.push(...parseMarkup(run.join("\n")));
+    run = [];
+  };
+  for (const line of text.replaceAll("\r\n", "\n").split("\n")) {
+    const t = line.trim();
+    if (t.startsWith("#")) {
+      flush();
+      const heading = t.replace(/^#+/, "").trim();
+      if (heading) out.push({ kind: "heading", inlines: parseInlines(heading) });
+    } else {
+      run.push(line);
+    }
+  }
+  flush();
+  return out;
+}
+
+// Tags are edited as one comma-separated line; the collector trims, dedupes and keeps six.
+export function parseSiteTags(line: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of line.split(/[,;\n]/)) {
+    const tag = raw.trim().replace(/^#+/, "").replace(/\s+/g, " ").trim();
+    const key = tag.toLowerCase();
+    if (!tag || seen.has(key)) continue;
+    seen.add(key);
+    out.push(tag);
+  }
+  return out;
 }
 
 // Calendar helpers -----------------------------------------------------------------------------

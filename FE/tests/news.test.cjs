@@ -64,3 +64,42 @@ test("every post status has a label and a style", () => {
     assert.ok(news.POST_STATUS_LABEL[status] && news.POST_STATUS_STYLE[status], status);
   }
 });
+
+test("a flow may publish only to the site, but the site needs a section", () => {
+  const siteOnly = { ...valid(), enabled: true, source_ids: [3], site_enabled: true };
+  assert.match(news.validateNewsFlow(siteOnly), /раздел/i);
+  assert.equal(news.validateNewsFlow({ ...siteOnly, site_section: "tech", site_section_title: "Технологии" }), null);
+  assert.deepEqual(news.flowBlockers({ ...siteOnly, id: 1, site_section: "tech" }, true), []);
+});
+
+test("site settings mirror the collector's limits", () => {
+  const bad = (patch) => news.validateNewsFlow({ ...valid(), ...patch });
+  assert.ok(bad({ site_section: "Tech News" }));
+  assert.ok(bad({ site_section: "-tech" }));
+  assert.equal(bad({ site_section: "tech-2" }), null);
+  assert.ok(bad({ site_telegram_url: "https://example.com/x" }));
+  assert.equal(bad({ site_telegram_url: "https://t.me/my_news" }), null);
+  assert.ok(bad({ site_per_day: 0 }));
+  assert.ok(bad({ site_per_day: 51 }));
+  assert.ok(bad({ site_min_sources: 21 }));
+  assert.ok(bad({ site_prompt: "x".repeat(2001) }));
+});
+
+test("site markup keeps subheadings and the post markup", () => {
+  const blocks = news.parseSiteMarkup("Lead **fact**.\n\n## What next\n- one\n> quote\n### Deep");
+  assert.deepEqual(blocks.map((b) => b.kind), ["p", "p", "heading", "bullet", "quote", "heading"]);
+  assert.equal(blocks[2].inlines[0].text, "What next");
+  assert.equal(blocks[5].inlines[0].text, "Deep");
+  assert.ok(blocks[0].inlines.some((i) => i.bold && i.text === "fact"));
+});
+
+test("site tags are split, trimmed and deduplicated", () => {
+  assert.deepEqual(news.parseSiteTags(" #Bitcoin, ECB ;bitcoin,,  rate   cut "), ["Bitcoin", "ECB", "rate cut"]);
+  assert.deepEqual(news.parseSiteTags(""), []);
+});
+
+test("every site status has a label and a style", () => {
+  for (const status of ["draft", "published", "rejected"]) {
+    assert.ok(news.SITE_STATUS_LABEL[status] && news.SITE_STATUS_STYLE[status], status);
+  }
+});

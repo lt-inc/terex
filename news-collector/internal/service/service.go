@@ -65,6 +65,7 @@ type Service struct {
 	lastTick         time.Time
 	lastTickErr      string
 	lastHousekeeping time.Time
+	site             SiteConfig
 }
 
 func New(cfg Config, store *postgres.Store, feeds *feed.Client, pages *extract.Client, l *llm.Client, tg *telegram.Client, sealer *Sealer, log *slog.Logger) *Service {
@@ -167,9 +168,15 @@ func (s *Service) pipeline(ctx context.Context) error {
 			_ = s.store.SetFlowResult(ctx, f.ID, false, "clustering: "+err.Error())
 			continue
 		}
-		if _, err = s.generate(ctx, f, false); err != nil {
-			s.log.Warn("generation failed", "flow", f.ID, "err", err)
-			_ = s.store.SetFlowResult(ctx, f.ID, false, err.Error())
+		if f.ChannelID != nil {
+			if _, err = s.generate(ctx, f, false); err != nil {
+				s.log.Warn("generation failed", "flow", f.ID, "err", err)
+				_ = s.store.SetFlowResult(ctx, f.ID, false, err.Error())
+			}
+		}
+		if _, err = s.siteStep(ctx, f, false); err != nil {
+			s.log.Warn("site generation failed", "flow", f.ID, "err", err)
+			_ = s.store.SetFlowResult(ctx, f.ID, false, "site: "+err.Error())
 		}
 	}
 	s.housekeeping(ctx)
@@ -185,6 +192,11 @@ func (s *Service) housekeeping(ctx context.Context) {
 		s.log.Warn("article cleanup failed", "err", err)
 	} else if n > 0 {
 		s.log.Info("old articles deleted", "count", n)
+	}
+	if n, err := s.store.DeleteOrphanSiteImages(ctx, s.now().Add(-24*time.Hour)); err != nil {
+		s.log.Warn("site image cleanup failed", "err", err)
+	} else if n > 0 {
+		s.log.Info("unused site images deleted", "count", n)
 	}
 	if n, err := s.store.ExpirePending(ctx, s.now().Add(-48*time.Hour)); err != nil {
 		s.log.Warn("draft expiry failed", "err", err)

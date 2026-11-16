@@ -116,7 +116,7 @@ ALTER TABLE news_collector.posts
  ADD COLUMN IF NOT EXISTS image_credit text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS image_credit_url text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS image_query text NOT NULL DEFAULT '';
-`
+` + siteMigration
 
 func (s *Store) Migrate(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)
@@ -504,12 +504,14 @@ func (s *Store) DeleteChannel(ctx context.Context, id int64) error {
 
 const flowCols = `f.id, f.name, f.enabled, f.topic, f.language, f.channel_id, f.approve_mode, f.posts_per_day, f.window_start_hour, f.window_end_hour,
  f.timezone, f.min_interval_min, f.min_sources, f.min_relevance, f.window_hours, f.max_pending, f.style_prompt, f.include_link, f.max_chars, f.model, f.image_mode, f.use_emoji, f.use_hashtags, f.footer,
+ f.site_enabled, f.site_section, f.site_section_title, f.site_telegram_url, f.site_approve_mode, f.site_per_day, f.site_min_sources, f.site_prompt,
  COALESCE((SELECT array_agg(fs.source_id ORDER BY fs.source_id) FROM news_collector.flow_sources fs WHERE fs.flow_id=f.id), '{}'),
  f.last_generated_at, f.last_error, f.created_at, f.updated_at, f.topic_embedding,
  COALESCE(c.title,''),
  (SELECT count(*) FROM news_collector.posts p WHERE p.flow_id=f.id AND p.status='pending'),
  (SELECT count(*) FROM news_collector.posts p WHERE p.flow_id=f.id AND p.status='published' AND p.published_at >= now() - interval '24 hours'),
- (SELECT count(*) FROM news_collector.clusters k WHERE k.flow_id=f.id AND k.status='open' AND k.last_at >= now() - make_interval(hours => f.window_hours))`
+ (SELECT count(*) FROM news_collector.clusters k WHERE k.flow_id=f.id AND k.status='open' AND k.last_at >= now() - make_interval(hours => f.window_hours)),
+ (SELECT count(*) FROM news_collector.site_articles sa WHERE sa.flow_id=f.id AND sa.status='draft')`
 
 const flowFrom = ` FROM news_collector.flows f LEFT JOIN news_collector.channels c ON c.id=f.channel_id`
 
@@ -518,7 +520,8 @@ func scanFlow(r pgx.Row) (domain.Flow, error) {
 	var emb []byte
 	err := r.Scan(&f.ID, &f.Name, &f.Enabled, &f.Topic, &f.Language, &f.ChannelID, &f.ApproveMode, &f.PostsPerDay, &f.WindowStart, &f.WindowEnd,
 		&f.Timezone, &f.MinIntervalMin, &f.MinSources, &f.MinRelevance, &f.WindowHours, &f.MaxPending, &f.StylePrompt, &f.IncludeLink, &f.MaxChars, &f.Model, &f.ImageMode, &f.UseEmoji, &f.UseHashtags, &f.Footer,
-		&f.SourceIDs, &f.LastGenerated, &f.LastError, &f.CreatedAt, &f.UpdatedAt, &emb, &f.ChannelTitle, &f.Pending, &f.PostedToday, &f.OpenClusters)
+		&f.SiteEnabled, &f.SiteSection, &f.SiteSectionTitle, &f.SiteTelegramURL, &f.SiteApproveMode, &f.SitePerDay, &f.SiteMinSources, &f.SitePrompt,
+		&f.SourceIDs, &f.LastGenerated, &f.LastError, &f.CreatedAt, &f.UpdatedAt, &emb, &f.ChannelTitle, &f.Pending, &f.PostedToday, &f.OpenClusters, &f.SiteDrafts)
 	f.TopicEmbedding = DecodeVec(emb)
 	if f.SourceIDs == nil {
 		f.SourceIDs = []int64{}
@@ -556,11 +559,13 @@ func (s *Store) SaveFlow(ctx context.Context, f domain.Flow) (domain.Flow, error
 	defer tx.Rollback(ctx)
 	if f.ID == 0 {
 		err = tx.QueryRow(ctx, `INSERT INTO news_collector.flows(name,enabled,topic,language,channel_id,approve_mode,posts_per_day,window_start_hour,window_end_hour,timezone,
- min_interval_min,min_sources,min_relevance,window_hours,max_pending,style_prompt,include_link,max_chars,model,image_mode,use_emoji,use_hashtags,footer)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING id`,
+ min_interval_min,min_sources,min_relevance,window_hours,max_pending,style_prompt,include_link,max_chars,model,image_mode,use_emoji,use_hashtags,footer,
+ site_enabled,site_section,site_section_title,site_telegram_url,site_approve_mode,site_per_day,site_min_sources,site_prompt)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31) RETURNING id`,
 			f.Name, f.Enabled, f.Topic, f.Language, f.ChannelID, f.ApproveMode, f.PostsPerDay, f.WindowStart, f.WindowEnd, f.Timezone,
 			f.MinIntervalMin, f.MinSources, f.MinRelevance, f.WindowHours, f.MaxPending, f.StylePrompt, f.IncludeLink, f.MaxChars, f.Model,
-			f.ImageMode, f.UseEmoji, f.UseHashtags, f.Footer).Scan(&f.ID)
+			f.ImageMode, f.UseEmoji, f.UseHashtags, f.Footer,
+			f.SiteEnabled, f.SiteSection, f.SiteSectionTitle, f.SiteTelegramURL, f.SiteApproveMode, f.SitePerDay, f.SiteMinSources, f.SitePrompt).Scan(&f.ID)
 	} else {
 		// Articles rejected as off-topic were judged against the old topic and threshold. Forget those
 		// verdicts when either changes, so the next pass evaluates them again instead of ignoring them forever.
@@ -571,11 +576,13 @@ func (s *Store) SaveFlow(ctx context.Context, f domain.Flow) (domain.Flow, error
 		var tag pgconn.CommandTag
 		tag, err = tx.Exec(ctx, `UPDATE news_collector.flows SET name=$2,enabled=$3,topic=$4,language=$5,channel_id=$6,approve_mode=$7,posts_per_day=$8,window_start_hour=$9,
  window_end_hour=$10,timezone=$11,min_interval_min=$12,min_sources=$13,min_relevance=$14,window_hours=$15,max_pending=$16,style_prompt=$17,include_link=$18,
- max_chars=$19,model=$20,image_mode=$21,use_emoji=$22,use_hashtags=$23,footer=$24, updated_at=now(),
+ max_chars=$19,model=$20,image_mode=$21,use_emoji=$22,use_hashtags=$23,footer=$24,
+ site_enabled=$25,site_section=$26,site_section_title=$27,site_telegram_url=$28,site_approve_mode=$29,site_per_day=$30,site_min_sources=$31,site_prompt=$32, updated_at=now(),
  topic_embedding = CASE WHEN topic <> $4 THEN NULL ELSE topic_embedding END WHERE id=$1`,
 			f.ID, f.Name, f.Enabled, f.Topic, f.Language, f.ChannelID, f.ApproveMode, f.PostsPerDay, f.WindowStart, f.WindowEnd, f.Timezone,
 			f.MinIntervalMin, f.MinSources, f.MinRelevance, f.WindowHours, f.MaxPending, f.StylePrompt, f.IncludeLink, f.MaxChars, f.Model,
-			f.ImageMode, f.UseEmoji, f.UseHashtags, f.Footer)
+			f.ImageMode, f.UseEmoji, f.UseHashtags, f.Footer,
+			f.SiteEnabled, f.SiteSection, f.SiteSectionTitle, f.SiteTelegramURL, f.SiteApproveMode, f.SitePerDay, f.SiteMinSources, f.SitePrompt)
 		if err == nil && tag.RowsAffected() == 0 {
 			return f, domain.ErrNotFound
 		}

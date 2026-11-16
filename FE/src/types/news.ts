@@ -2,6 +2,7 @@ export type NewsApprove = "by_approve" | "auto";
 export type NewsLanguage = "ru" | "en";
 export type NewsImageMode = "none" | "article" | "web" | "auto";
 export type NewsPostStatus = "pending" | "approved" | "published" | "failed" | "rejected" | "expired";
+export type NewsSiteStatus = "draft" | "published" | "rejected";
 
 export interface NewsSource {
   id: number;
@@ -57,12 +58,22 @@ export interface NewsFlow {
   use_hashtags: boolean;
   footer: string;
   source_ids: number[];
+  // Public site: long-form articles from the same stories, with their own review queue.
+  site_enabled: boolean;
+  site_section: string;
+  site_section_title: string;
+  site_telegram_url: string;
+  site_approve_mode: NewsApprove;
+  site_per_day: number;
+  site_min_sources: number;
+  site_prompt: string;
   last_generated_at: string | null;
   last_error: string;
   channel_title?: string;
   pending_posts?: number;
   posted_today?: number;
   open_clusters?: number;
+  site_drafts?: number;
 }
 
 export interface NewsLink {
@@ -94,6 +105,41 @@ export interface NewsPost {
   image_credit_url: string;
   image_query: string;
   created_at: string;
+}
+
+// A page of the public site. A growing story updates the same page (revision, source_count).
+export interface NewsSiteArticle {
+  id: number;
+  flow_id: number;
+  flow_name?: string;
+  cluster_ids: number[];
+  slug: string;
+  section: string;
+  section_title: string;
+  telegram_url: string;
+  lang: NewsLanguage;
+  title: string;
+  description: string;
+  body?: string;
+  tags: string[];
+  sources: NewsLink[];
+  image_id: number | null;
+  image_credit: string;
+  image_credit_url: string;
+  status: NewsSiteStatus;
+  revision: number;
+  source_count: number;
+  published_at: string | null;
+  content_updated_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NewsSiteEdit {
+  title?: string;
+  description?: string;
+  body?: string;
+  tags?: string[];
 }
 
 export interface NewsImageCandidate {

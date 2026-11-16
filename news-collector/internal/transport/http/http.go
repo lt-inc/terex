@@ -20,10 +20,12 @@ import (
 )
 
 type API struct {
-	Svc     *service.Service
-	Token   string
-	Log     *slog.Logger
-	Started time.Time
+	Svc   *service.Service
+	Token string
+	// SiteToken guards the read-only /public/site API used by the public website; empty disables it.
+	SiteToken string
+	Log       *slog.Logger
+	Started   time.Time
 }
 
 func Handler(a *API) http.Handler {
@@ -73,12 +75,22 @@ func Handler(a *API) http.Handler {
 	api.HandleFunc("GET /api/posts/{id}/preview", a.previewPost)
 	api.HandleFunc("GET /api/posts/{id}/images", a.postImages)
 
+	api.HandleFunc("GET /api/site/articles", a.listSiteArticles)
+	api.HandleFunc("GET /api/site/articles/{id}", a.getSiteArticle)
+	api.HandleFunc("PATCH /api/site/articles/{id}", a.editSiteArticle)
+	api.HandleFunc("POST /api/site/articles/{id}/publish", a.publishSiteArticle)
+	api.HandleFunc("POST /api/site/articles/{id}/reject", a.rejectSiteArticle)
+	api.HandleFunc("POST /api/flows/{id}/generate-site", a.generateSite)
+
 	mux.Handle("/api/", a.auth(api))
+	mux.Handle("/public/site/", a.authToken(a.SiteToken, siteRoutes(a)))
 	return mux
 }
 
-func (a *API) auth(next http.Handler) http.Handler {
-	want := []byte(a.Token)
+func (a *API) auth(next http.Handler) http.Handler { return a.authToken(a.Token, next) }
+
+func (a *API) authToken(token string, next http.Handler) http.Handler {
+	want := []byte(token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		header := r.Header.Get("Authorization")
 		got, hasPrefix := strings.CutPrefix(header, "Bearer ")

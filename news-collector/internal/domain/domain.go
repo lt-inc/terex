@@ -73,35 +73,44 @@ type Channel struct {
 }
 
 type Flow struct {
-	ID             int64      `json:"id"`
-	Name           string     `json:"name"`
-	Enabled        bool       `json:"enabled"`
-	Topic          string     `json:"topic"`
-	Language       string     `json:"language"` // language of generated posts: ru | en
-	ChannelID      *int64     `json:"channel_id"`
-	ApproveMode    string     `json:"approve_mode"`
-	PostsPerDay    int        `json:"posts_per_day"`
-	WindowStart    int        `json:"window_start_hour"`
-	WindowEnd      int        `json:"window_end_hour"`
-	Timezone       string     `json:"timezone"`
-	MinIntervalMin int        `json:"min_interval_min"`
-	MinSources     int        `json:"min_sources"`
-	MinRelevance   float64    `json:"min_relevance"`
-	WindowHours    int        `json:"window_hours"`
-	MaxPending     int        `json:"max_pending"`
-	StylePrompt    string     `json:"style_prompt"`
-	IncludeLink    bool       `json:"include_link"`
-	MaxChars       int        `json:"max_chars"`
-	Model          string     `json:"model"`
-	ImageMode      string     `json:"image_mode"`
-	UseEmoji       bool       `json:"use_emoji"`
-	UseHashtags    bool       `json:"use_hashtags"`
-	Footer         string     `json:"footer"`
-	SourceIDs      []int64    `json:"source_ids"`
-	LastGenerated  *time.Time `json:"last_generated_at"`
-	LastError      string     `json:"last_error"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	ID             int64   `json:"id"`
+	Name           string  `json:"name"`
+	Enabled        bool    `json:"enabled"`
+	Topic          string  `json:"topic"`
+	Language       string  `json:"language"` // language of generated posts: ru | en
+	ChannelID      *int64  `json:"channel_id"`
+	ApproveMode    string  `json:"approve_mode"`
+	PostsPerDay    int     `json:"posts_per_day"`
+	WindowStart    int     `json:"window_start_hour"`
+	WindowEnd      int     `json:"window_end_hour"`
+	Timezone       string  `json:"timezone"`
+	MinIntervalMin int     `json:"min_interval_min"`
+	MinSources     int     `json:"min_sources"`
+	MinRelevance   float64 `json:"min_relevance"`
+	WindowHours    int     `json:"window_hours"`
+	MaxPending     int     `json:"max_pending"`
+	StylePrompt    string  `json:"style_prompt"`
+	IncludeLink    bool    `json:"include_link"`
+	MaxChars       int     `json:"max_chars"`
+	Model          string  `json:"model"`
+	ImageMode      string  `json:"image_mode"`
+	UseEmoji       bool    `json:"use_emoji"`
+	UseHashtags    bool    `json:"use_hashtags"`
+	Footer         string  `json:"footer"`
+	SourceIDs      []int64 `json:"source_ids"`
+	// Public site: long-form articles from the same stories, reviewed separately from posts.
+	SiteEnabled      bool       `json:"site_enabled"`
+	SiteSection      string     `json:"site_section"`       // URL slug, e.g. "tech"
+	SiteSectionTitle string     `json:"site_section_title"` // shown as the section heading
+	SiteTelegramURL  string     `json:"site_telegram_url"`  // invite link used by the subscribe block
+	SiteApproveMode  string     `json:"site_approve_mode"`
+	SitePerDay       int        `json:"site_per_day"`
+	SiteMinSources   int        `json:"site_min_sources"`
+	SitePrompt       string     `json:"site_prompt"`
+	LastGenerated    *time.Time `json:"last_generated_at"`
+	LastError        string     `json:"last_error"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
 
 	TopicEmbedding []float32 `json:"-"`
 	// Read-only counters filled by list queries.
@@ -109,6 +118,7 @@ type Flow struct {
 	Pending      int    `json:"pending_posts"`
 	PostedToday  int    `json:"posted_today"`
 	OpenClusters int    `json:"open_clusters"`
+	SiteDrafts   int    `json:"site_drafts"`
 }
 
 type Article struct {
@@ -190,4 +200,59 @@ type Status struct {
 	LastFetchAt    *time.Time `json:"last_fetch_at"`
 	LastTickAt     *time.Time `json:"last_tick_at"`
 	LastTickError  string     `json:"last_tick_error"`
+}
+
+// Site article statuses. Articles are long-form pages for the public SEO site, written from the
+// same stories (clusters) as the Telegram posts but with their own prompt and review queue.
+const (
+	SiteDraft     = "draft"
+	SitePublished = "published"
+	SiteRejected  = "rejected"
+)
+
+// SiteArticle is one page of the public site. A story that keeps growing updates the same page
+// (same slug) instead of creating a new one.
+type SiteArticle struct {
+	ID               int64      `json:"id"`
+	FlowID           int64      `json:"flow_id"`
+	FlowName         string     `json:"flow_name,omitempty"`
+	ClusterIDs       []int64    `json:"cluster_ids"`
+	Slug             string     `json:"slug"`
+	Section          string     `json:"section"`
+	SectionTitle     string     `json:"section_title"`
+	TelegramURL      string     `json:"telegram_url"`
+	Lang             string     `json:"lang"`
+	Title            string     `json:"title"`
+	Description      string     `json:"description"`
+	Body             string     `json:"body,omitempty"`
+	Tags             []string   `json:"tags"`
+	Sources          []Link     `json:"sources"`
+	ImageID          *int64     `json:"image_id"`
+	ImageCredit      string     `json:"image_credit"`
+	ImageCreditURL   string     `json:"image_credit_url"`
+	Status           string     `json:"status"`
+	Revision         int        `json:"revision"`
+	SourceCount      int        `json:"source_count"`
+	PublishedAt      *time.Time `json:"published_at"`
+	ContentUpdatedAt *time.Time `json:"content_updated_at"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	Centroid         []float32  `json:"-"`
+}
+
+// SiteSection is a public section of the site (one or more flows share a slug).
+type SiteSection struct {
+	Slug        string `json:"slug"`
+	Title       string `json:"title"`
+	Lang        string `json:"lang"`
+	TelegramURL string `json:"telegram_url"`
+	Articles    int    `json:"articles"`
+}
+
+// SiteImage is a stock picture stored with the article: stock licences ask for a local copy,
+// so the site never hotlinks the provider.
+type SiteImage struct {
+	ID          int64
+	ContentType string
+	Data        []byte
 }

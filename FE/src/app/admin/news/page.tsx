@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import NewsNav from "@/components/news/NewsNav";
 import ConfirmAction from "@/components/ui/ConfirmAction";
 import Toggle from "@/components/ui/Toggle";
-import { deleteNewsFlow, fetchNewsFlows, fetchNewsStatus, generateNewsPost, updateNewsFlow } from "@/lib/news";
+import { deleteNewsFlow, fetchNewsFlows, fetchNewsStatus, generateNewsPost, generateNewsSiteArticle, updateNewsFlow } from "@/lib/news";
 import { relativeTime } from "@/lib/news-flow";
 import type { NewsFlow, NewsStatus } from "@/types/news";
 
@@ -91,6 +91,10 @@ export default function NewsFlowsPage() {
               <dt>На ревью / сегодня</dt><dd className="text-slate-200">{f.pending_posts ?? 0} / {f.posted_today ?? 0}</dd>
               <dt>Сюжетов в очереди</dt><dd className="text-slate-200">{f.open_clusters ?? 0}</dd>
               <dt>Последний пост</dt><dd className="text-slate-200">{relativeTime(f.last_generated_at)}</dd>
+              <dt>Сайт</dt>
+              <dd className="text-slate-200">
+                {f.site_enabled ? `/${f.site_section} · ${f.site_approve_mode === "auto" ? "автоапрув" : "по апруву"} · на ревью ${f.site_drafts ?? 0}` : "выключен"}
+              </dd>
             </dl>
             {f.last_error && <p className="text-xs text-amber-300">Ошибка: {f.last_error}</p>}
             <div className="flex flex-wrap gap-2">
@@ -100,6 +104,15 @@ export default function NewsFlowsPage() {
                 onClick={() => void run(f.id, async () => { const p = await generateNewsPost(f.id); return p ? "Черновик создан — смотрите «Посты»." : "Сейчас нечего публиковать."; })}>
                 {busy === f.id ? "Работаем…" : "Создать пост"}
               </button>
+              {f.site_enabled && (
+                <>
+                  <Link href={`/admin/news/site?flow=${f.id}`} className={button}>Статьи</Link>
+                  <button type="button" className={button} disabled={busy === f.id}
+                    onClick={() => void run(f.id, async () => { const a = await generateNewsSiteArticle(f.id); return a ? "Статья для сайта готова — смотрите «Сайт»." : "Сейчас нечего писать."; })}>
+                    Статья для сайта
+                  </button>
+                </>
+              )}
               <button type="button" className="ml-auto rounded-lg bg-red-900/60 px-3 py-2 text-sm text-red-200 hover:bg-red-800 disabled:opacity-40" disabled={busy === f.id} onClick={() => setRemove(f)}>
                 Удалить
               </button>

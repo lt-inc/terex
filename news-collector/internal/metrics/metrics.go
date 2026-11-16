@@ -25,6 +25,11 @@ var (
 		Name: "news_llm_request_duration_seconds", Help: "OpenRouter call duration including retries.",
 		Buckets: []float64{0.25, 0.5, 1, 2, 5, 10, 20, 45, 90, 180}}, []string{"kind"})
 
+	SiteArticles = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "news_site_articles_total", Help: "Site articles written, by flow and kind (created|revised)."}, []string{"flow", "kind"})
+	IndexNow = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "news_indexnow_requests_total", Help: "IndexNow notifications by result (ok|error)."}, []string{"result"})
+
 	PostsDrafted = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "news_posts_drafted_total", Help: "Posts generated, by flow and approve mode."}, []string{"flow", "mode"})
 	StoriesSkipped = promauto.NewCounterVec(prometheus.CounterOpts{

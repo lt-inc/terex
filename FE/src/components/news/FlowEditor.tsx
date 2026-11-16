@@ -202,6 +202,46 @@ export default function FlowEditor({ initial, onSave, saving }: { initial?: News
         <div className="mt-3 max-w-sm"><Toggle label="Добавлять ссылки на источники" checked={flow.include_link} onChange={(v) => set("include_link", v)} /></div>
       </section>
 
+      <section className={card}>
+        <h2 className="mb-3 text-sm font-semibold">Сайт</h2>
+        <div className="max-w-sm"><Toggle label="Писать статьи для сайта" checked={flow.site_enabled} onChange={(v) => set("site_enabled", v)} /></div>
+        <p className="mt-2 text-xs text-slate-400">
+          Из тех же сюжетов пишутся развёрнутые статьи для публичного сайта — со своим промптом, лимитом и очередью ревью (вкладка <Link className="text-indigo-300 underline" href="/admin/news/site">«Сайт»</Link>).
+          Если сюжет продолжает развиваться, обновляется та же страница, а не появляется новая.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="text-xs text-slate-400">Раздел (адрес)
+            <input className={input} value={flow.site_section} onChange={(e) => set("site_section", e.target.value.toLowerCase().replace(/\s+/g, "-"))} maxLength={40} placeholder="tech" />
+          </label>
+          <label className="text-xs text-slate-400">Название раздела
+            <input className={input} value={flow.site_section_title} onChange={(e) => set("site_section_title", e.target.value)} maxLength={80} placeholder="Технологии" />
+          </label>
+          <label className="text-xs text-slate-400">Режим
+            <select className={input} value={flow.site_approve_mode} onChange={(e) => set("site_approve_mode", e.target.value as Draft["site_approve_mode"])}>
+              <option value="by_approve">По апруву — статья ждёт вашего решения</option>
+              <option value="auto">Автоапрув — публикуется сразу</option>
+            </select>
+          </label>
+          <label className="text-xs text-slate-400">Ссылка на Telegram-канал для блока подписки
+            <input className={input} value={flow.site_telegram_url} onChange={(e) => set("site_telegram_url", e.target.value.trim())} maxLength={200} placeholder="https://t.me/my_news" />
+          </label>
+          <label className="text-xs text-slate-400">Новых статей в день
+            <input className={input} type="number" min={1} max={50} value={flow.site_per_day} onChange={num("site_per_day")} />
+          </label>
+          <label className="text-xs text-slate-400">Мин. изданий в сюжете
+            <input className={input} type="number" min={1} max={20} value={flow.site_min_sources} onChange={num("site_min_sources")} />
+          </label>
+          <label className="text-xs text-slate-400 sm:col-span-2">Стиль и пожелания к статьям
+            <textarea className={input} rows={3} value={flow.site_prompt} onChange={(e) => set("site_prompt", e.target.value)} maxLength={2000}
+              placeholder="Нейтральный тон, объяснять термины, в конце — что будет дальше." />
+          </label>
+        </div>
+        <p className="mt-2 text-xs text-slate-400">
+          Раздел — часть адреса страницы (латиница, цифры, дефисы); несколько потоков могут писать в один раздел. Порог изданий обычно выше, чем для постов: на сайт стоит брать сюжеты, о которых пишут несколько независимых изданий.
+        </p>
+        {flow.site_enabled && flow.site_approve_mode === "auto" && <p className="mt-2 text-xs text-amber-300">В автоматическом режиме статьи появляются на сайте и отправляются поисковикам без вашего просмотра.</p>}
+      </section>
+
       <section className={`${card} flex flex-wrap items-center gap-4`}>
         <div className="max-w-xs flex-1"><Toggle label="Поток включён" checked={flow.enabled} onChange={(v) => set("enabled", v)} /></div>
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
