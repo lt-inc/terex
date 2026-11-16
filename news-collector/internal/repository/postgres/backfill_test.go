@@ -10,8 +10,12 @@ import (
 )
 
 func TestInsertArticleBackfillsImage(t *testing.T) {
+	dsn := os.Getenv("NEWS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("NEWS_TEST_DATABASE_URL is not set")
+	}
 	ctx := context.Background()
-	s, err := New(ctx, os.Getenv("NEWS_TEST_DATABASE_URL"))
+	s, err := New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

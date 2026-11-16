@@ -25,7 +25,8 @@ func TestCalendarRangeAndHold(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, err := s.SaveFlow(ctx, domain.Flow{Name: "f", Language: "ru", ApproveMode: "by_approve", PostsPerDay: 3, WindowStart: 9, WindowEnd: 22, Timezone: "UTC",
-		MinIntervalMin: 60, MinSources: 1, MinRelevance: 0.25, WindowHours: 24, MaxPending: 5, MaxChars: 900, ImageMode: "auto", SourceIDs: []int64{}})
+		MinIntervalMin: 60, MinSources: 1, MinRelevance: 0.25, WindowHours: 24, MaxPending: 5, MaxChars: 900, ImageMode: "auto", SourceIDs: []int64{},
+		SiteApproveMode: "by_approve", SitePerDay: 5, SiteMinSources: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
