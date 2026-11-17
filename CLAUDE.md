@@ -157,7 +157,7 @@ Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.i
 
 In production (k3s), these env vars that are actual credentials
 (`DATABASE_URL`, `RABBITMQ_URL`, `S3_ACCESS_KEY`/`S3_SECRET_KEY`,
-`OPENROUTER_API_KEY`) come from k8s `Secret` objects (`terex-secret`,
+`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) come from k8s `Secret` objects (`terex-secret`,
 `rabbitmq-secret`, `s3-secret` in namespace `admin`), which are synced from
 **Infisical** by a Kubernetes Operator — not hand-edited and not sourced from
 this repo's `docker-compose.yml` defaults. To add a new secret-backed env var
