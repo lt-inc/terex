@@ -44,7 +44,7 @@ func storyCmd(args []string) {
 	defer stop()
 
 	client := llm.New(os.Getenv("OPENROUTER_BASE_URL"), key)
-	client.ReasoningEffort = envOr("STORY_REASONING_EFFORT", "low")
+	client.ReasoningEffort = envOr("STORY_REASONING_EFFORT", "medium")
 	cm := commons.New(filepath.Join(*work, "images"))
 	e := engine.New(&engine.Engine{
 		Store: store.Dir{Root: filepath.Join(*work, "state")}, LLM: client,
