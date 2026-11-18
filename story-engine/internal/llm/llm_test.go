@@ -75,10 +75,22 @@ func TestPermanentErrorNotRetried(t *testing.T) {
 }
 
 func TestVisionBody(t *testing.T) {
-	b := Request{Model: "m", User: "q", ImageURLs: []string{"http://x/1.jpg"}}.body()
+	b := Request{Model: "m", User: "q", ImageURLs: []string{"http://x/1.jpg"}}.body("")
 	msgs := b["messages"].([]message)
 	parts := msgs[len(msgs)-1].Content.([]map[string]any)
 	if len(parts) != 2 || parts[1]["type"] != "image_url" {
 		t.Fatalf("%+v", parts)
+	}
+}
+
+func TestReasoningEffortDefaultAndOverride(t *testing.T) {
+	if _, ok := (Request{Model: "m"}).body("")["reasoning"]; ok {
+		t.Fatal("no effort configured, none must be sent")
+	}
+	if got := (Request{Model: "m"}).body("low")["reasoning"].(map[string]string)["effort"]; got != "low" {
+		t.Fatalf("client default not used: %q", got)
+	}
+	if got := (Request{Model: "m", Reasoning: "high"}).body("low")["reasoning"].(map[string]string)["effort"]; got != "high" {
+		t.Fatalf("request override not used: %q", got)
 	}
 }

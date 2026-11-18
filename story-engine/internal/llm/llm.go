@@ -18,6 +18,10 @@ type Client struct {
 	BaseURL string // https://openrouter.ai/api/v1
 	APIKey  string
 	HTTP    *http.Client
+	// ReasoningEffort ("low", "medium", "high") caps how much a reasoning model thinks before it
+	// answers. Without a cap such models can spend the whole token budget on thinking and return
+	// an empty answer. Empty = leave the provider's default.
+	ReasoningEffort string
 
 	mu    sync.Mutex
 	total Usage
@@ -45,6 +49,7 @@ type Request struct {
 	JSON        bool
 	MaxTokens   int
 	Temperature float64
+	Reasoning   string // overrides Client.ReasoningEffort for this request
 }
 
 type Response struct {
@@ -57,7 +62,7 @@ type message struct {
 	Content any    `json:"content"`
 }
 
-func (r Request) body() map[string]any {
+func (r Request) body(defaultEffort string) map[string]any {
 	msgs := []message{}
 	if r.System != "" {
 		msgs = append(msgs, message{"system", r.System})
@@ -79,6 +84,13 @@ func (r Request) body() map[string]any {
 		b["max_tokens"] = r.MaxTokens
 	}
 	b["temperature"] = r.Temperature
+	effort := r.Reasoning
+	if effort == "" {
+		effort = defaultEffort
+	}
+	if effort != "" {
+		b["reasoning"] = map[string]string{"effort": effort}
+	}
 	return b
 }
 
@@ -87,7 +99,7 @@ func (c *Client) Chat(ctx context.Context, r Request) (Response, error) {
 	if r.Model == "" {
 		return Response{}, fmt.Errorf("llm: model is empty")
 	}
-	payload, _ := json.Marshal(r.body())
+	payload, _ := json.Marshal(r.body(c.ReasoningEffort))
 	var last error
 	for attempt := 0; attempt < 4; attempt++ {
 		if attempt > 0 {
@@ -140,6 +152,7 @@ func (c *Client) once(ctx context.Context, payload []byte) (Response, bool, erro
 			Message struct {
 				Content string `json:"content"`
 			} `json:"message"`
+			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage Usage `json:"usage"`
 		Error *struct {
@@ -152,8 +165,12 @@ func (c *Client) once(ctx context.Context, payload []byte) (Response, bool, erro
 	if out.Error != nil {
 		return Response{}, true, fmt.Errorf("llm: %s", out.Error.Message)
 	}
-	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
-		return Response{}, true, fmt.Errorf("llm: empty answer")
+	if len(out.Choices) == 0 {
+		return Response{}, true, fmt.Errorf("llm: no choices in the answer")
+	}
+	if strings.TrimSpace(out.Choices[0].Message.Content) == "" {
+		// finish_reason "length" means the token budget went on reasoning: raise max_tokens or lower the effort.
+		return Response{}, true, fmt.Errorf("llm: empty answer (finish_reason=%s, completion_tokens=%d)", out.Choices[0].FinishReason, out.Usage.CompletionTokens)
 	}
 	return Response{Text: out.Choices[0].Message.Content, Usage: out.Usage}, false, nil
 }

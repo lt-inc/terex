@@ -61,6 +61,7 @@ func serve(ctx context.Context) error {
 	}
 	models := engine.Models{Writer: writer, Checker: envOr("STORY_MODEL_CHECKER", writer), Vision: os.Getenv("STORY_MODEL_VISION")}
 	client := llm.New(os.Getenv("OPENROUTER_BASE_URL"), mustEnv("OPENROUTER_API_KEY"))
+	client.ReasoningEffort = envOr("STORY_REASONING_EFFORT", "medium")
 
 	work := envOr("STORY_WORK_DIR", "/work")
 	cm := commons.New(filepath.Join(work, "images"))
