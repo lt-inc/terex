@@ -37,6 +37,7 @@ type API struct {
 	Auth      *OperatorAuth
 	Collector *CollectorProxy
 	News      *NewsProxy
+	Story     *StoryProxy
 	TikTok    *tiktokservice.Service
 	YouTube   *ytflow.Service
 	Watermark *watermarkservice.Service
@@ -61,6 +62,7 @@ func (a *API) Router() http.Handler {
 			r.Post("/publications/{id}/tiktok/retry-after-absence", a.tikTokRetryAfterAbsence)
 		}
 		r.Handle("/news/*", a.News)
+		r.Handle("/story/*", a.Story)
 		if a.LLM != nil {
 			r.Get("/llm", a.llmOverview)
 			r.Put("/llm/settings", a.saveLLMSettings)
