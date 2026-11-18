@@ -1,0 +1,16 @@
+[
+  {
+    "id": "history-ru",
+    "name": "История (ru)",
+    "language": "ru",
+    "category": "Операции в Великой Отечественной войне",
+    "topics": ["Белорусская операция (1944)"],
+    "voice": "aidar",
+    "accounts": [],
+    "daily_limit": 1,
+    "approve_mode": "by_approve",
+    "publish_delay_hours": 6,
+    "enabled": false,
+    "extra": "Образовательный нейтральный тон. Без оценок и политических лозунгов."
+  }
+]

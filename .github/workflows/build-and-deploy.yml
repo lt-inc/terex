@@ -18,6 +18,8 @@ env:
   IMAGE_COLLECTOR: registry.legendary-trio.me/lt-inc/terex-twitch-collector
   IMAGE_STATS: registry.legendary-trio.me/lt-inc/terex-stats-collector
   IMAGE_NEWS: registry.legendary-trio.me/lt-inc/terex-news-collector
+  IMAGE_TTS: registry.legendary-trio.me/lt-inc/terex-tts
+  IMAGE_STORY: registry.legendary-trio.me/lt-inc/terex-story-engine
 
 jobs:
   build-be:
@@ -214,10 +216,72 @@ jobs:
           cache-from: type=registry,ref=${{ env.IMAGE_NEWS }}:buildcache
           cache-to: type=registry,ref=${{ env.IMAGE_NEWS }}:buildcache,mode=max
 
+  build-tts:
+    runs-on: ubuntu-latest
+    outputs:
+      image-tag: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: registry.legendary-trio.me
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ env.IMAGE_TTS }}
+          tags: |
+            type=sha,format=long,prefix=,priority=1000
+            type=raw,value=latest
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: tts
+          file: tts/Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=registry,ref=${{ env.IMAGE_TTS }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE_TTS }}:buildcache,mode=max
+
+  build-story-engine:
+    runs-on: ubuntu-latest
+    outputs:
+      image-tag: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: registry.legendary-trio.me
+          username: ${{ secrets.REGISTRY_USER }}
+          password: ${{ secrets.REGISTRY_PASSWORD }}
+
+      - uses: docker/metadata-action@v5
+        id: meta
+        with:
+          images: ${{ env.IMAGE_STORY }}
+          tags: |
+            type=sha,format=long,prefix=,priority=1000
+            type=raw,value=latest
+
+      - uses: docker/build-push-action@v5
+        with:
+          context: story-engine
+          file: story-engine/Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=registry,ref=${{ env.IMAGE_STORY }}:buildcache
+          cache-to: type=registry,ref=${{ env.IMAGE_STORY }}:buildcache,mode=max
+
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [build-be, build-gpu-be, build-fe, build-twitch-collector, build-stats-collector, build-news-collector]
+    needs: [build-be, build-gpu-be, build-fe, build-twitch-collector, build-stats-collector, build-news-collector, build-tts, build-story-engine]
     steps:
       # Kubernetes structure, including Secrets and DB bootstrap, is managed by
       # Terraform in lt-inc/k3s. CI only changes images on existing Deployments.
@@ -337,3 +401,47 @@ jobs:
           KUBE_CERTIFICATE: ${{ secrets.KUBE_CA }}
         with:
           args: rollout status deployment/terex-news-collector -n admin --timeout=180s
+
+      # The Deployment comes from k3s Terraform, so the release of the other services must not
+      # fail before that has been applied.
+      - name: Update TTS image
+        continue-on-error: true
+        uses: actions-hub/kubectl@master
+        env:
+          KUBE_HOST: ${{ secrets.KUBE_HOST }}
+          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+          KUBE_CERTIFICATE: ${{ secrets.KUBE_CA }}
+        with:
+          args: set image deployment/terex-tts terex-tts=${{ env.IMAGE_TTS }}:${{ needs.build-tts.outputs.image-tag }} -n admin
+
+      - name: Check TTS rollout
+        continue-on-error: true
+        uses: actions-hub/kubectl@master
+        env:
+          KUBE_HOST: ${{ secrets.KUBE_HOST }}
+          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+          KUBE_CERTIFICATE: ${{ secrets.KUBE_CA }}
+        with:
+          args: rollout status deployment/terex-tts -n admin --timeout=240s
+
+      # The Deployment comes from k3s Terraform, so the release of the other services must not
+      # fail before that has been applied.
+      - name: Update story engine image
+        continue-on-error: true
+        uses: actions-hub/kubectl@master
+        env:
+          KUBE_HOST: ${{ secrets.KUBE_HOST }}
+          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+          KUBE_CERTIFICATE: ${{ secrets.KUBE_CA }}
+        with:
+          args: set image deployment/terex-story-engine terex-story-engine=${{ env.IMAGE_STORY }}:${{ needs.build-story-engine.outputs.image-tag }} -n admin
+
+      - name: Check story engine rollout
+        continue-on-error: true
+        uses: actions-hub/kubectl@master
+        env:
+          KUBE_HOST: ${{ secrets.KUBE_HOST }}
+          KUBE_TOKEN: ${{ secrets.KUBE_TOKEN }}
+          KUBE_CERTIFICATE: ${{ secrets.KUBE_CA }}
+        with:
+          args: rollout status deployment/terex-story-engine -n admin --timeout=240s
