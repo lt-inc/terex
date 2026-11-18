@@ -54,7 +54,7 @@ func Write(ctx context.Context, c *llm.Client, model string, a wiki.Article, st 
 		user += "\nПредыдущая версия отклонена: " + feedback + "\nИсправь и верни сценарий целиком.\n"
 	}
 	var d Draft
-	u, err := c.JSON(ctx, llm.Request{Model: model, System: writerSystem, User: user, MaxTokens: 6000, Temperature: 0.4}, &d)
+	u, err := c.JSON(ctx, llm.Request{Model: model, System: writerSystem, User: user, MaxTokens: 16000, Temperature: 0.4}, &d)
 	if err != nil {
 		return d, u, err
 	}
@@ -140,7 +140,7 @@ func Check(ctx context.Context, c *llm.Client, model string, a wiki.Article, d D
 		var out struct {
 			Verdicts []Verdict `json:"verdicts"`
 		}
-		u, err := c.JSON(ctx, llm.Request{Model: model, System: checkerSystem, User: b.String(), MaxTokens: 3000}, &out)
+		u, err := c.JSON(ctx, llm.Request{Model: model, System: checkerSystem, User: b.String(), MaxTokens: 12000}, &out)
 		spent = u
 		if err != nil {
 			return res, spent, err

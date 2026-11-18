@@ -65,6 +65,7 @@ type Story struct {
 	Stage     string            `json:"stage,omitempty"`
 	Error     string            `json:"error,omitempty"`
 	CostUSD   float64           `json:"cost_usd"`
+	Draft     *pipeline.Draft   `json:"draft,omitempty"` // written script before the fact-check; a retry resumes from it
 	Script    *script.Script    `json:"script,omitempty"`
 	Pictures  []commons.Image   `json:"pictures,omitempty"`
 	Dropped   []string          `json:"dropped,omitempty"`
@@ -458,11 +459,21 @@ func (e *Engine) writeScript(ctx context.Context, s *Story, f Flow, art wiki.Art
 	style := pipeline.Style{Language: f.Language, Extra: f.Extra}
 	feedback := ""
 	for attempt := 0; attempt < 2; attempt++ {
-		draft, u, err := pipeline.Write(ctx, e.LLM, e.Models.Writer, art, style, feedback)
-		e.spend(s, u)
-		if err != nil {
-			feedback = err.Error()
-			continue
+		var draft pipeline.Draft
+		if s.Draft != nil && attempt == 0 {
+			draft = *s.Draft // a retry after a failed fact-check: do not pay for the script again
+		} else {
+			d, u, err := pipeline.Write(ctx, e.LLM, e.Models.Writer, art, style, feedback)
+			e.spend(s, u)
+			if err != nil {
+				feedback = err.Error()
+				continue
+			}
+			draft = d
+			s.Draft = &d
+			if err := e.save(ctx, s); err != nil {
+				return err
+			}
 		}
 		e.stage(ctx, s, "fact-check")
 		res, u, err := pipeline.Check(ctx, e.LLM, e.Models.Checker, art, draft)
@@ -472,6 +483,7 @@ func (e *Engine) writeScript(ctx context.Context, s *Story, f Flow, art wiki.Art
 		}
 		s.Dropped = res.Dropped
 		if !res.Acceptable(len(draft.Sentences)) {
+			s.Draft = nil // rejected: the next attempt writes a new script
 			feedback = "после проверки отброшено слишком много предложений: " + strings.Join(res.Dropped, "; ")
 			continue
 		}
