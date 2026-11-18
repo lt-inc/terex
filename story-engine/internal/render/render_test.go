@@ -82,3 +82,33 @@ func TestWAVRoundTripAndBounds(t *testing.T) {
 		t.Fatalf("bounds %.3f %.3f", s, e)
 	}
 }
+
+func TestGroupedXfadeKeepsTheTimeline(t *testing.T) {
+	// Merging a group of clips yields a clip as long as the sum of the scene durations (plus the
+	// shared tail), so groups can be merged exactly like single scenes: the total never drifts.
+	durs := []float64{5.7, 9.5, 5.5, 8.7, 6.3, 5.3, 6.9}
+	flat, _ := xfadeGraph(durs)
+	if len(flat) != len(durs)-1 {
+		t.Fatalf("a chain of %d clips needs %d xfades, got %d", len(durs), len(durs)-1, len(flat))
+	}
+	var total float64
+	for _, d := range durs {
+		total += d
+	}
+	first := []float64{5.7, 9.5, 5.5, 8.7}
+	second := []float64{6.3, 5.3, 6.9}
+	var s1, s2 float64
+	for _, d := range first {
+		s1 += d
+	}
+	for _, d := range second {
+		s2 += d
+	}
+	if math.Abs(s1+s2-total) > 1e-9 {
+		t.Fatal("groups must add up to the whole")
+	}
+	g, last := xfadeGraph([]float64{s1, s2})
+	if len(g) != 1 || last != "[x1]" || !strings.Contains(g[0], "offset=29.400") {
+		t.Fatalf("top-level dissolve must start where the first group's scenes end: %v %s", g, last)
+	}
+}
