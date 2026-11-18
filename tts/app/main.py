@@ -1,4 +1,4 @@
-"""terex-tts: Russian speech synthesis over HTTP (Silero v4, CPU).
+"""terex-tts: Russian speech synthesis over HTTP (Silero v5, CPU).
 
 POST /synthesize {text, voice, sample_rate, rate, seed} -> audio/wav
 GET  /voices, GET /health, GET /metrics

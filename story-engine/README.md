@@ -35,8 +35,8 @@
 ```bash
 # озвучка
 cd ../tts && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt torch
-curl -L -o /tmp/v4_ru.pt https://models.silero.ai/models/tts/ru/v4_ru.pt
-SILERO_MODEL=/tmp/v4_ru.pt .venv/bin/uvicorn app.main:app --port 8765 &
+curl -L -o /tmp/v5_ru.pt https://models.silero.ai/models/tts/ru/v5_ru.pt
+SILERO_MODEL=/tmp/v5_ru.pt .venv/bin/uvicorn app.main:app --port 8765 &
 
 # одна история целиком
 cd ../story-engine

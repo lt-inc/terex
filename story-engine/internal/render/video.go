@@ -49,13 +49,22 @@ func motionExprs(motion string, frames int) (z, x, y string) {
 	}
 }
 
+// zoompan moves its window by whole input pixels. Fed a picture only slightly larger than the
+// output, a slow move advances in visible 1 px steps and the video shakes. Feeding it a picture
+// four times the output size makes each step a quarter of an output pixel, which the final
+// downscale smooths away.
+const (
+	superW = 4 * 1080
+	superH = 4 * 1920
+)
+
 func sceneFilter(motion string, frames int) string {
 	z, x, y := motionExprs(motion, frames)
 	return strings.Join([]string{
 		"[0:v]split=2[a][b]",
 		"[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=36,eq=brightness=-0.14:saturation=0.85[bg]",
 		"[b]scale=1080:1920:force_original_aspect_ratio=decrease[fg]",
-		fmt.Sprintf("[bg][fg]overlay=(W-w)/2:(H-h)/2,scale=1620:2880,zoompan=z='%s':x='%s':y='%s':d=%d:s=1080x1920:fps=%d,vignette=angle=PI/5,format=yuv420p[v]", z, x, y, frames, FrameRate),
+		fmt.Sprintf("[bg][fg]overlay=(W-w)/2:(H-h)/2,scale=%d:%d:flags=bicubic,zoompan=z='%s':x='%s':y='%s':d=%d:s=1080x1920:fps=%d,vignette=angle=PI/5,format=yuv420p[v]", superW, superH, z, x, y, frames, FrameRate),
 	}, ";")
 }
 

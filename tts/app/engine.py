@@ -6,7 +6,7 @@ from typing import Protocol
 import numpy as np
 
 SAMPLE_RATES = (8000, 24000, 48000)
-# Silero v4 ru speakers.
+# Silero v5 ru speakers (v4 has the same names plus "random").
 VOICES = ("aidar", "baya", "eugene", "kseniya", "xenia")
 RATES = ("x-slow", "slow", "medium", "fast", "x-fast")
 
@@ -58,4 +58,4 @@ def load_engine() -> Engine:
     kind = os.getenv("TTS_ENGINE", "silero")
     if kind == "fake":
         return FakeEngine()
-    return SileroEngine(os.getenv("SILERO_MODEL", "/opt/silero/v4_ru.pt"))
+    return SileroEngine(os.getenv("SILERO_MODEL", "/opt/silero/v5_ru.pt"))
