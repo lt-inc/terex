@@ -237,6 +237,23 @@ func TestLoadRequeuesInterruptedStories(t *testing.T) {
 	}
 }
 
+func TestLoadGivesUpOnAStoryThatKeepsKillingTheProcess(t *testing.T) {
+	e, _, _, _ := newEngine(t, true, flow)
+	s, _ := e.Enqueue(context.Background(), "ww2", "Тема")
+	stuck := s
+	stuck.Status, stuck.Attempts = StatusRunning, 3
+	if err := e.Store.PutJSON(context.Background(), key(s.ID), &stuck); err != nil {
+		t.Fatal(err)
+	}
+	fresh := New(&Engine{Store: e.Store, Flows: e.Flows})
+	if err := fresh.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := fresh.Get(s.ID); got.Status != StatusFailed || got.Error == "" {
+		t.Fatalf("a story interrupted three times must be failed, not retried forever: %+v", got)
+	}
+}
+
 func TestPublishDelaySpacesStories(t *testing.T) {
 	f := flow
 	f.PublishDelayHours = 5

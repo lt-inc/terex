@@ -78,9 +78,9 @@ func (j *Job) encoderArgs(final bool) []string {
 		return []string{"-c:v", "h264_nvenc", "-preset", "p3", "-cq", "16", "-b:v", "0"}
 	}
 	if final {
-		return []string{"-c:v", "libx264", "-preset", "medium", "-crf", "19"}
+		return []string{"-c:v", "libx264", "-preset", "medium", "-crf", "19", "-threads", "2"}
 	}
-	return []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "14"}
+	return []string{"-c:v", "libx264", "-preset", "veryfast", "-crf", "14", "-threads", "2"}
 }
 
 // Run renders the video and returns its duration in seconds.
@@ -183,32 +183,96 @@ func (j *Job) Run(ctx context.Context) (float64, error) {
 		return 0, errs[0]
 	}
 
-	// Final pass: dissolves, burned-in captions, normalised narration.
+	// Dissolves, merged in small groups: one ffmpeg process decoding every scene at once needed more
+	// memory than the node can spare (OOM-killed at 15 scenes). A group of scenes merged by xfade is
+	// again "a scene" of the summed duration, so groups can be merged the same way.
+	clips := make([]clip, n)
+	for i := range clips {
+		clips[i] = clip{file: fmt.Sprintf("scene-%02d.mp4", i), dur: slots[i].SceneDur}
+	}
+	for level := 0; len(clips) > mergeBatch; level++ {
+		var next []clip
+		for k := 0; k < len(clips); k += mergeBatch {
+			group := clips[k:min(k+mergeBatch, len(clips))]
+			merged, err := j.mergeGroup(ctx, group, fmt.Sprintf("merge-%d-%02d.mp4", level, k/mergeBatch))
+			if err != nil {
+				return 0, err
+			}
+			next = append(next, merged)
+		}
+		clips = next
+	}
+
+	// Final pass: last dissolves, burned-in captions, normalised narration.
 	args := []string{}
-	for i := 0; i < n; i++ {
-		args = append(args, "-i", fmt.Sprintf("scene-%02d.mp4", i))
+	clipDurs := make([]float64, len(clips))
+	for i, c := range clips {
+		args = append(args, "-i", c.file)
+		clipDurs[i] = c.dur
 	}
 	args = append(args, "-i", "narration.wav")
-	var graph []string
-	prev := "[0:v]"
-	var offset float64
-	for i := 1; i < n; i++ {
-		offset += slots[i-1].SceneDur
-		label := fmt.Sprintf("[x%d]", i)
-		graph = append(graph, fmt.Sprintf("%s[%d:v]xfade=transition=fade:duration=%.3f:offset=%.3f%s", prev, i, Overlap, offset, label))
-		prev = label
-	}
+	graph, prev := xfadeGraph(clipDurs)
 	graph = append(graph, fmt.Sprintf("%sass=captions.ass:fontsdir=fonts[v]", prev))
 	out, _ := filepath.Abs(j.Out)
-	args = append(args, "-filter_complex", strings.Join(graph, ";"), "-map", "[v]", "-map", fmt.Sprintf("%d:a", n),
+	args = append(args, "-filter_complex", strings.Join(graph, ";"), "-map", "[v]", "-map", fmt.Sprintf("%d:a", len(clips)),
 		"-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-ar", "48000")
 	args = append(args, j.encoderArgs(true)...)
 	args = append(args, "-pix_fmt", "yuv420p", "-r", fmt.Sprint(FrameRate), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-shortest", out)
-	slog.InfoContext(ctx, "final render", "scenes", n, "seconds", fmt.Sprintf("%.1f", total))
+	slog.InfoContext(ctx, "final render", "scenes", n, "merged_clips", len(clips), "seconds", fmt.Sprintf("%.1f", total))
 	if err := j.run(ctx, args...); err != nil {
 		return 0, err
 	}
 	return total, nil
+}
+
+// mergeBatch is how many clips one ffmpeg process dissolves together.
+const mergeBatch = 4
+
+// clip is a rendered video file; dur is its length without the overlap that dissolves into the
+// next clip (the last clip of the video has no such tail).
+type clip struct {
+	file string
+	dur  float64
+}
+
+// xfadeGraph chains xfade filters over inputs [0:v]..[n-1:v] and returns the graph and its last label.
+func xfadeGraph(durs []float64) (graph []string, last string) {
+	prev := "[0:v]"
+	var offset float64
+	for i := 1; i < len(durs); i++ {
+		offset += durs[i-1]
+		label := fmt.Sprintf("[x%d]", i)
+		graph = append(graph, fmt.Sprintf("%s[%d:v]xfade=transition=fade:duration=%.3f:offset=%.3f%s", prev, i, Overlap, offset, label))
+		prev = label
+	}
+	return graph, prev
+}
+
+// mergeGroup dissolves a few clips into one intermediate file and removes the inputs.
+func (j *Job) mergeGroup(ctx context.Context, group []clip, name string) (clip, error) {
+	if len(group) == 1 {
+		return group[0], nil
+	}
+	args := []string{}
+	durs := make([]float64, len(group))
+	var sum float64
+	for i, c := range group {
+		args = append(args, "-i", c.file)
+		durs[i] = c.dur
+		sum += c.dur
+	}
+	graph, last := xfadeGraph(durs)
+	args = append(args, "-filter_complex", strings.Join(graph, ";"), "-map", last)
+	args = append(args, j.encoderArgs(false)...)
+	args = append(args, "-pix_fmt", "yuv420p", "-r", fmt.Sprint(FrameRate), name)
+	slog.InfoContext(ctx, "merge scenes", "clips", len(group), "out", name)
+	if err := j.run(ctx, args...); err != nil {
+		return clip{}, fmt.Errorf("merge %s: %w", name, err)
+	}
+	for _, c := range group {
+		_ = os.Remove(filepath.Join(j.WorkDir, c.file))
+	}
+	return clip{file: name, dur: sum}, nil
 }
 
 func copyDir(src, dst string) error {

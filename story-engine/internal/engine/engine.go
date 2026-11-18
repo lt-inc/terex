@@ -27,6 +27,9 @@ import (
 	"terex/story-engine/internal/wiki"
 )
 
+// maxAttempts is how many times a story may be interrupted by a crash before it is given up.
+const maxAttempts = 3
+
 const (
 	StatusQueued    = "queued"
 	StatusRunning   = "running"
@@ -149,7 +152,15 @@ func (e *Engine) Load(ctx context.Context) error {
 			continue
 		}
 		if s.Status == StatusRunning {
-			s.Status = StatusQueued
+			// The process died while this story was being made. After a few such attempts stop trying:
+			// the usual cause is the render killing the pod (out of memory), and retrying forever
+			// would keep the service in a restart loop.
+			if s.Attempts >= maxAttempts {
+				s.Status = StatusFailed
+				s.Error = fmt.Sprintf("прервана %d раза: сервис падал во время работы (вероятно, не хватило памяти при сборке видео)", s.Attempts)
+			} else {
+				s.Status = StatusQueued
+			}
 		}
 		e.stories[s.ID] = &s
 	}
