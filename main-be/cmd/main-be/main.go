@@ -122,7 +122,8 @@ func run() error {
 		YouTube:   ytFlows,
 		Watermark: &watermarkservice.Service{Feed: youtube.New(), Frames: gpu.WorkflowGateway()},
 		LLM:       llmSvc,
-		News:      &thttp.NewsProxy{URL: cfg.NewsCollectorURL, Token: cfg.NewsCollectorToken}}
+		News:      &thttp.NewsProxy{URL: cfg.NewsCollectorURL, Token: cfg.NewsCollectorToken},
+		Story:     &thttp.StoryProxy{URL: cfg.StoryEngineURL, Token: cfg.StoryEngineToken}}
 	srv := &nethttp.Server{Addr: cfg.HTTPAddr, Handler: thttp.Traced(thttp.AccessLog(api.Router())), ReadHeaderTimeout: 10 * time.Second}
 
 	go func() { _ = tamqp.Run(ctx, br, jobSvc, pubMgr) }()

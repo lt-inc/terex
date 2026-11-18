@@ -3,20 +3,23 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useEffect } from "react";
+import Icon from "./icons";
 
 const EXTERNAL_LINKS = [
-  { label: "Grafana", href: "https://grafana.legendary-trio.me" },
-  { label: "N8N", href: "https://n8n.legendary-trio.me" },
-  { label: "MinIO", href: "https://minio.legendary-trio.me" },
-  { label: "RabbitMQ", href: "https://rabbitmq.legendary-trio.me" },
-  { label: "PgAdmin", href: "https://pgadmin.legendary-trio.me" },
-  { label: "Portainer", href: "https://portainer.legendary-trio.me" },
-  { label: "Vault", href: "https://vault.legendary-trio.me" },
+  { label: "Grafana", icon: "grafana", href: "https://grafana.legendary-trio.me" },
+  { label: "MinIO", icon: "minio", href: "https://minio.legendary-trio.me" },
+  { label: "RabbitMQ", icon: "rabbitmq", href: "https://rabbitmq.legendary-trio.me" },
+  { label: "PgAdmin", icon: "pgadmin", href: "https://pgadmin.legendary-trio.me" },
+  { label: "Portainer", icon: "portainer", href: "https://portainer.legendary-trio.me" },
+  { label: "Infisical", icon: "infisical", href: "https://infisical.legendary-trio.me" },
+  { label: "Mail", icon: "mail", href: "https://mailadmin.legendary-trio.me" },
+  { label: "Webmail", icon: "webmail", href: "https://webmail.legendary-trio.me" },
 ];
 
 const ADMIN_GROUPS = [
   {
     key: "jobs",
+    icon: "jobs",
     label: "Jobs",
     links: [
       { href: "/admin/jobs", label: "View" },
@@ -26,6 +29,7 @@ const ADMIN_GROUPS = [
   },
   {
     key: "accounts",
+    icon: "accounts",
     label: "Accounts",
     links: [
       { href: "/admin/accounts", label: "View" },
@@ -34,6 +38,7 @@ const ADMIN_GROUPS = [
   },
   {
     key: "banners",
+    icon: "banners",
     label: "Banners",
     links: [
       { href: "/admin/banners-list", label: "View" },
@@ -42,6 +47,7 @@ const ADMIN_GROUPS = [
   },
   {
     key: "backgrounds",
+    icon: "backgrounds",
     label: "Backgrounds",
     links: [
       { href: "/admin/backgrounds-list", label: "View" },
@@ -50,16 +56,19 @@ const ADMIN_GROUPS = [
   },
   {
     key: "channels",
+    icon: "channels",
     label: "Channels",
     links: [{ href: "/admin/channels", label: "Monitoring" }],
   },
   {
     key: "clips",
+    icon: "clips",
     label: "Clips",
     links: [{ href: "/admin/clips", label: "Approval" }],
   },
   {
     key: "twitch",
+    icon: "twitch",
     label: "Twitch",
     links: [
       { href: "/admin/twitch", label: "Потоки" },
@@ -71,6 +80,7 @@ const ADMIN_GROUPS = [
   },
   {
     key: "youtube",
+    icon: "youtube",
     label: "YouTube",
     links: [
       { href: "/admin/youtube", label: "Потоки" },
@@ -79,6 +89,7 @@ const ADMIN_GROUPS = [
   },
   {
     key: "news",
+    icon: "news",
     label: "News",
     links: [
       { href: "/admin/news", label: "Потоки" },
@@ -89,7 +100,14 @@ const ADMIN_GROUPS = [
     ],
   },
   {
+    key: "stories",
+    icon: "stories",
+    label: "Stories",
+    links: [{ href: "/admin/stories", label: "Истории" }],
+  },
+  {
     key: "ai",
+    icon: "ai",
     label: "AI",
     links: [{ href: "/admin/ai", label: "Модели и расход" }],
   },
@@ -190,6 +208,7 @@ export default function Sidebar() {
                       }`}
                     >
                       <ChevronIcon open={isOpen} />
+                      <Icon name={group.icon} className="w-3.5 h-3.5" />
                       {group.label}
                     </button>
 
@@ -242,6 +261,7 @@ export default function Sidebar() {
                     rel="noopener noreferrer"
                     className="flex items-center gap-2 px-6 py-2 text-sm text-slate-300 hover:bg-slate-700 hover:text-white rounded-md mx-2 transition-colors"
                   >
+                    <Icon name={link.icon} className="w-4 h-4 text-slate-400" />
                     {link.label}
                     <svg
                       className="w-3 h-3 ml-auto text-slate-500"

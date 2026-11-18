@@ -24,6 +24,8 @@ type Config struct {
 	CollectorToken              string
 	NewsCollectorURL            string
 	NewsCollectorToken          string
+	StoryEngineURL              string
+	StoryEngineToken            string
 	TikTokUploaderURL           string
 	TikTokUploaderToken         string
 	TikTokWorkerToken           string
@@ -60,6 +62,8 @@ func Load() Config {
 		CollectorToken:              os.Getenv("COLLECTOR_SERVICE_TOKEN"),
 		NewsCollectorURL:            os.Getenv("NEWS_COLLECTOR_URL"),
 		NewsCollectorToken:          os.Getenv("NEWS_SERVICE_TOKEN"),
+		StoryEngineURL:              os.Getenv("STORY_ENGINE_URL"),
+		StoryEngineToken:            os.Getenv("STORY_SERVICE_TOKEN"),
 		TikTokUploaderURL:           os.Getenv("TIKTOK_UPLOADER_URL"),
 		TikTokUploaderToken:         os.Getenv("TIKTOK_UPLOADER_SERVICE_TOKEN"),
 		TikTokWorkerToken:           os.Getenv("TIKTOK_WORKER_TOKEN"),

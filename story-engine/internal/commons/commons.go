@@ -42,16 +42,16 @@ func New(cacheDir string) *Client {
 }
 
 type Image struct {
-	Title   string // "File:Name.jpg"
-	URL     string // raster thumbnail
-	PageURL string
-	Width   int
-	Height  int
-	License string
-	Author  string
-	Credit  string
-	Index   int
-	Path    string // local file after Download
+	Title   string `json:"title"`    // "File:Name.jpg"
+	URL     string `json:"url"`      // raster thumbnail
+	PageURL string `json:"page_url"` // Commons description page
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	License string `json:"license"`
+	Author  string `json:"author"`
+	Credit  string `json:"credit"`
+	Index   int    `json:"-"`
+	Path    string `json:"-"` // local file after Download; never persisted, re-derived from the cache
 }
 
 // Attribution is the line to put in the video description.
