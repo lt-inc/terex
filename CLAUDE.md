@@ -57,6 +57,8 @@ terex/
   stats-collector/    # image terex-stats-collector: YouTube channel/video stats -> yt_stats schema -> Grafana (docs/YOUTUBE-STATS.ru.md)
   # YouTube flows (find popular Shorts and republish) live inside main-be: internal/service/ytflow, docs/YOUTUBE-FLOWS.ru.md
   news-collector/     # image terex-news-collector: RSS/Google News -> stories -> LLM posts -> Telegram channels; panel tab /admin/news (docs/NEWS-COLLECTOR.ru.md)
+  story-engine/       # image terex-story-engine: Wikipedia article -> LLM script -> fact-check -> Commons pictures -> narration -> ffmpeg video -> terex job (README in the folder, plan in docs/STORY-FARM.ru.md)
+  tts/                # image terex-tts: Russian speech over HTTP (Silero v4, CPU), used by story-engine
   docker-compose.yml  # local stack; docker-compose.gpu.yml = overlay for the GPU host
   go.work             # ties proto + main-be + gpu-be
 ```
@@ -73,7 +75,7 @@ GPU_RUNTIME_BASE=nvidia/cuda:12.4.1-runtime-ubuntu22.04 USE_NVENC=true \
 
 Set `OPENROUTER_API_KEY` for highlights mode (or `LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY`). Locally gpu-be runs on CPU (`ubuntu:22.04`, whisper `base`).
 
-Tests: `cd main-be && go test ./...`, `cd gpu-be && go test ./...`, `cd stats-collector && go test ./...`, `cd news-collector && go test ./...`. Regenerate gRPC: `cd proto && buf generate` (needs `buf`, `protoc-gen-go`, `protoc-gen-go-grpc` in PATH).
+Tests: `cd story-engine && GOWORK=off go test ./...`, `cd tts && python -m pytest`, `cd main-be && go test ./...`, `cd gpu-be && go test ./...`, `cd stats-collector && go test ./...`, `cd news-collector && go test ./...`. Regenerate gRPC: `cd proto && buf generate` (needs `buf`, `protoc-gen-go`, `protoc-gen-go-grpc` in PATH).
 
 ## Highlights mode (how clips are chosen)
 

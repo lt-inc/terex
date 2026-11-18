@@ -1,0 +1,117 @@
+{
+  "title": "Операция «Багратион»",
+  "kicker": "История · 1944",
+  "language": "ru",
+  "voice": "aidar",
+  "description": "Белорусская наступательная операция 1944 года — одно из крупнейших сражений Второй мировой войны. Все факты — по статье «Белорусская операция (1944)» в Википедии.",
+  "hashtags": [
+    "#история",
+    "#вов",
+    "#багратион",
+    "#1944",
+    "#шортс"
+  ],
+  "sources": [
+    "Белорусская операция (1944) — https://ru.wikipedia.org/wiki/Белорусская_операция_(1944)"
+  ],
+  "sentences": [
+    {
+      "text": "В официальной немецкой истории эту операцию называют величайшим поражением Германии.",
+      "visual": {
+        "file": "File:19440708 Lida Belarus German retreat.png",
+        "query": "Operation Bagration 1944 Soviet offensive"
+      }
+    },
+    {
+      "text": "Она называлась «Багратион».",
+      "visual": {
+        "file": "File:BagrationMap2.jpg",
+        "query": "Operation Bagration"
+      }
+    },
+    {
+      "text": "Имя дали в честь генерала Багратиона, героя войны 1812 года.",
+      "tts_text": "Имя дали в честь генерала Багратиона, героя войны тысяча восемьсот двенадцатого года.",
+      "visual": {
+        "file": "File:George Dawe - Portrait of General Pyotr Bagration (1765-1812) - Google Art Project.jpg",
+        "query": "Pyotr Bagration portrait"
+      }
+    },
+    {
+      "text": "Наступление началось 23 июня 1944 года в Беларуси.",
+      "tts_text": "Наступление началось двадцать третьего июня тысяча девятьсот сорок четвёртого года в Беларуси.",
+      "visual": {
+        "file": "File:2-ой Белорусский фронт. Могилёвское направление. Бойцы форсируют водный рубеж.jpg",
+        "query": "Belarus 1944 Soviet troops offensive"
+      }
+    },
+    {
+      "text": "У СССР было свыше 1,6 миллиона человек, у группы армий «Центр» — 486 тысяч.",
+      "tts_text": "У Советского Союза было свыше одного миллиона шестисот тысяч человек, у группы армий «Центр» — четыреста восемьдесят шесть тысяч.",
+      "visual": {
+        "file": "File:6 гвардійська армія, 1944 (cropped).jpg",
+        "query": "Soviet infantry 1944 advance"
+      }
+    },
+    {
+      "text": "В танках перевес был в 23 раза, в артиллерии — в 9,4 раза.",
+      "tts_text": "В танках перевес был в двадцать три раза, в артиллерии — в девять целых четыре десятых раза.",
+      "visual": {
+        "file": "File:T-34-85 model 1944 in Korolyov.JPG",
+        "query": "Soviet tanks 1944 T-34"
+      }
+    },
+    {
+      "text": "Почти девять месяцев немцы успешно отбивали атаки на этом участке.",
+      "visual": {
+        "file": "File:5 PzD 1944.jpg",
+        "query": "German soldiers Belarus 1944"
+      }
+    },
+    {
+      "text": "Но группа армий «Центр» была практически полностью разгромлена.",
+      "visual": {
+        "file": "File:194407 abandoned german vehicles belarus (revised).jpg",
+        "query": "destroyed German vehicles 1944 Belarus"
+      }
+    },
+    {
+      "text": "Из 97 дивизий 17 были уничтожены полностью, ещё 50 потеряли до 70 процентов состава.",
+      "tts_text": "Из девяноста семи дивизий семнадцать были уничтожены полностью, ещё пятьдесят потеряли до семидесяти процентов состава.",
+      "visual": {
+        "file": "File:Befehl Generalfeldmarschall Busch vom 27. Juni 1944.jpg",
+        "query": "German prisoners of war 1944 Soviet Union"
+      }
+    },
+    {
+      "text": "На фронте в 1100 километров наступавшие прошли до 600.",
+      "tts_text": "На фронте в тысячу сто километров наступавшие прошли до шестисот.",
+      "visual": {
+        "file": "File:Belorussia Operation Russian Map.png",
+        "query": "Operation Bagration map"
+      }
+    },
+    {
+      "text": "Была очищена вся Беларусь и заняты восточные районы Польши.",
+      "visual": {
+        "file": "File:Miensk, Zacharaŭskaja-Sadovaja. Менск, Захараўская-Садовая (07.1944) (2).jpg",
+        "query": "Minsk 1944 liberation"
+      }
+    },
+    {
+      "text": "Успех превзошёл ожидания самого советского командования.",
+      "visual": {
+        "file": "File:Ivan Chernyakhovsky 1944.jpg",
+        "query": "Rokossovsky Zhukov 1944"
+      }
+    },
+    {
+      "text": "Вместе с успехами союзников во Франции он предопределил поражение Германии весной 1945 года.",
+      "tts_text": "Вместе с успехами союзников во Франции он предопределил поражение Германии весной тысяча девятьсот сорок пятого года.",
+      "visual": {
+        "file": "File:19440816 soviet soldiers attack jelgava.jpg",
+        "query": "Berlin 1945 Reichstag Soviet flag"
+      }
+    }
+  ]
+}
