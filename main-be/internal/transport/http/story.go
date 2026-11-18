@@ -17,7 +17,7 @@ type StoryProxy struct {
 	Client     *http.Client
 }
 
-var storyPath = regexp.MustCompile(`^(flows|stories(/[A-Za-z0-9-]{1,96}(/retry)?)?)$`)
+var storyPath = regexp.MustCompile(`^(flows|stories(/[A-Za-z0-9-]{1,96}(/(retry|video))?)?)$`)
 
 func (p *StoryProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p == nil || p.URL == "" {

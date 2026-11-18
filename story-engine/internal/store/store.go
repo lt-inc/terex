@@ -25,14 +25,17 @@ type Store interface {
 	GetJSON(ctx context.Context, key string, v any) error
 	List(ctx context.Context, prefix string) ([]string, error)
 	PutFile(ctx context.Context, key, path, contentType string) error
-	// PresignGet returns a URL the downloader can fetch without credentials.
+	// PresignGet returns a URL the downloader can fetch without credentials (cluster-internal address).
 	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
+	// PresignPublicGet is the same for a browser: it carries the public MinIO address.
+	PresignPublicGet(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
 // ── S3 / MinIO ───────────────────────────────────────────────────────────────
 
 type S3 struct {
 	c      *minio.Client
+	pub    *minio.Client // signs links for browsers; nil = no public address configured
 	bucket string
 }
 
@@ -42,6 +45,18 @@ func NewS3(endpoint, access, secret, bucket string, useSSL bool) (*S3, error) {
 		return nil, err
 	}
 	return &S3{c: c, bucket: bucket}, nil
+}
+
+// WithPublic sets the address browsers reach MinIO at. A signature covers the host, so links for
+// the panel must be signed for the public host, not the cluster-internal one. The region is fixed
+// so that signing needs no request to MinIO.
+func (s *S3) WithPublic(endpoint, access, secret string, useSSL bool) error {
+	c, err := minio.New(endpoint, &minio.Options{Creds: credentials.NewStaticV4(access, secret, ""), Secure: useSSL, Region: "us-east-1"})
+	if err != nil {
+		return err
+	}
+	s.pub = c
+	return nil
 }
 
 // EnsureBucket creates the bucket when it does not exist yet.
@@ -106,6 +121,17 @@ func (s *S3) PresignGet(ctx context.Context, key string, ttl time.Duration) (str
 	return u.String(), nil
 }
 
+func (s *S3) PresignPublicGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	if s.pub == nil {
+		return "", errors.New("S3_PUBLIC_ENDPOINT is not configured")
+	}
+	u, err := s.pub.PresignedGetObject(ctx, s.bucket, key, ttl, nil)
+	if err != nil {
+		return "", err
+	}
+	return u.String(), nil
+}
+
 // ── directory (tests, local runs) ────────────────────────────────────────────
 
 type Dir struct{ Root string }
@@ -164,4 +190,8 @@ func (d Dir) PutFile(_ context.Context, key, path, _ string) error {
 
 func (d Dir) PresignGet(_ context.Context, key string, _ time.Duration) (string, error) {
 	return "file://" + d.path(key), nil
+}
+
+func (d Dir) PresignPublicGet(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	return d.PresignGet(ctx, key, ttl)
 }

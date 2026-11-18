@@ -12,6 +12,12 @@ export const createStory = (flowID: string, topic: string) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ flow_id: flowID, topic }),
   });
+export interface StoryVideoLinks {
+  video_url: string;
+  credits_url: string;
+}
+export const fetchStoryVideo = (id: string, signal?: AbortSignal) =>
+  request<StoryVideoLinks>(`${base}/stories/${encodeURIComponent(id)}/video`, { signal });
 export const retryStory = (id: string) => request<{ status: string }>(`${base}/stories/${encodeURIComponent(id)}/retry`, { method: "POST" });
 
 export const STATUS_LABEL: Record<StoryStatus, string> = {
