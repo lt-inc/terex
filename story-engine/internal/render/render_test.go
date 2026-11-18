@@ -112,3 +112,11 @@ func TestGroupedXfadeKeepsTheTimeline(t *testing.T) {
 		t.Fatalf("top-level dissolve must start where the first group's scenes end: %v %s", g, last)
 	}
 }
+
+func TestSceneFilterSupersamplesBeforeZoompan(t *testing.T) {
+	f := sceneFilter("in", 150)
+	i, j := strings.Index(f, "scale=4320:7680"), strings.Index(f, "zoompan")
+	if i < 0 || j < 0 || i > j {
+		t.Fatalf("the picture must be scaled up four times before zoompan, or slow moves shake:\n%s", f)
+	}
+}

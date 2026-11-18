@@ -3,7 +3,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import StatusBadge from "@/components/story/StatusBadge";
-import { fetchStory, isActive, retryStory, seconds, usd } from "@/lib/story";
+import { fetchStory, fetchStoryVideo, isActive, retryStory, seconds, usd } from "@/lib/story";
+import type { StoryVideoLinks } from "@/lib/story";
 import type { Story } from "@/types/story";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -13,6 +14,8 @@ export default function StoryPage() {
   const { id } = useParams<{ id: string }>();
   const [story, setStory] = useState<Story | undefined>();
   const [error, setError] = useState("");
+  const [links, setLinks] = useState<StoryVideoLinks | undefined>();
+  const [copied, setCopied] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -26,6 +29,34 @@ export default function StoryPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Links are short-lived and only exist once the video does; ask again when the story changes.
+  const hasVideo = story?.status === "rendered" || story?.status === "submitted";
+  useEffect(() => {
+    if (!hasVideo) {
+      setLinks(undefined);
+      return;
+    }
+    let cancelled = false;
+    fetchStoryVideo(id)
+      .then((l) => !cancelled && setLinks(l))
+      .catch((e) => !cancelled && setError(msg(e)));
+    return () => {
+      cancelled = true;
+    };
+  }, [id, hasVideo]);
+
+  async function copyCredits() {
+    if (!links) return;
+    try {
+      const text = await (await fetch(links.credits_url)).text();
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      window.open(links.credits_url, "_blank", "noopener,noreferrer");
+    }
+  }
 
   const active = story ? isActive(story.status) : false;
   useEffect(() => {
@@ -58,6 +89,19 @@ export default function StoryPage() {
       </div>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {story.error && <p className="rounded-lg border border-red-700/50 bg-red-900/20 p-3 text-sm text-red-200">{story.error}</p>}
+
+      {links && (
+        <section className={`${card} flex flex-col items-start gap-3`}>
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Превью</h2>
+          <video src={links.video_url} controls playsInline preload="metadata" className="max-h-[70vh] rounded-xl bg-black" />
+          <div className="flex flex-wrap gap-2 text-sm">
+            <a href={links.video_url} download className="rounded-lg bg-slate-700 px-3 py-2 hover:bg-slate-600">Скачать mp4</a>
+            <button type="button" onClick={() => void copyCredits()} className="rounded-lg bg-slate-700 px-3 py-2 hover:bg-slate-600">
+              {copied ? "Скопировано" : "Скопировать описание и авторов"}
+            </button>
+          </div>
+        </section>
+      )}
 
       <section className={`${card} grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4`}>
         <Fact label="Статья">{story.wiki_url ? <a href={story.wiki_url} target="_blank" rel="noopener noreferrer" className="text-indigo-300 hover:underline">{story.topic}</a> : story.topic}</Fact>
