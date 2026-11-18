@@ -539,3 +539,29 @@ func keep(video, dir, id string) error {
 	}
 	return nil
 }
+
+// Links are short-lived browser links to the finished video and its credits.
+type Links struct {
+	Video   string `json:"video_url"`
+	Credits string `json:"credits_url"`
+}
+
+// VideoLinks returns links for the panel's preview, or an error while the video does not exist yet.
+func (e *Engine) VideoLinks(ctx context.Context, id string) (Links, error) {
+	s, ok := e.Get(id)
+	if !ok {
+		return Links{}, fmt.Errorf("story %q not found", id)
+	}
+	if s.VideoKey == "" {
+		return Links{}, fmt.Errorf("the video is not ready yet")
+	}
+	v, err := e.Store.PresignPublicGet(ctx, s.VideoKey, time.Hour)
+	if err != nil {
+		return Links{}, err
+	}
+	c, err := e.Store.PresignPublicGet(ctx, s.CreditKey, time.Hour)
+	if err != nil {
+		return Links{}, err
+	}
+	return Links{Video: v, Credits: c}, nil
+}

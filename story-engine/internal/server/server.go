@@ -30,6 +30,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /stories", s.auth(http.HandlerFunc(s.list)))
 	mux.Handle("GET /stories/{id}", s.auth(http.HandlerFunc(s.get)))
 	mux.Handle("POST /stories", s.auth(http.HandlerFunc(s.create)))
+	mux.Handle("GET /stories/{id}/video", s.auth(http.HandlerFunc(s.video)))
 	mux.Handle("POST /stories/{id}/retry", s.auth(http.HandlerFunc(s.retry)))
 	return mux
 }
@@ -76,6 +77,19 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, st)
+}
+
+func (s *Server) video(w http.ResponseWriter, r *http.Request) {
+	links, err := s.Engine.VideoLinks(r.Context(), r.PathValue("id"))
+	if err != nil {
+		code := 409
+		if strings.Contains(err.Error(), "not found") {
+			code = 404
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, 200, links)
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {

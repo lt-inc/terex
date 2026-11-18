@@ -54,6 +54,11 @@ func serve(ctx context.Context) error {
 	if err := s3.EnsureBucket(ctx); err != nil {
 		return err
 	}
+	if pub := os.Getenv("S3_PUBLIC_ENDPOINT"); pub != "" {
+		if err := s3.WithPublic(pub, mustEnv("S3_ACCESS_KEY"), mustEnv("S3_SECRET_KEY"), os.Getenv("S3_PUBLIC_USE_SSL") != "false"); err != nil {
+			return err
+		}
+	}
 
 	writer := envOr("STORY_MODEL_WRITER", os.Getenv("OPENROUTER_MODEL"))
 	if writer == "" {
