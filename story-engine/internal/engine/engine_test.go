@@ -204,6 +204,7 @@ func TestTickRespectsLimitEnabledAndUsedTopics(t *testing.T) {
 	e, _, _, _ := newEngine(t, true, flow, off)
 	for i := 0; i < 5; i++ {
 		e.Tick(context.Background())
+		e.RunQueued(context.Background()) // a flow starts the next story only after the previous one finished
 	}
 	var n int
 	topics := map[string]bool{}
@@ -217,6 +218,25 @@ func TestTickRespectsLimitEnabledAndUsedTopics(t *testing.T) {
 	// Daily limit is 2 and the category has two topics: both used, once each.
 	if n != 2 || len(topics) != 2 {
 		t.Fatalf("stories %d topics %v", n, topics)
+	}
+}
+
+func TestZeroDailyLimitMeansUnlimitedButNeverPilesUp(t *testing.T) {
+	f := flow
+	f.DailyLimit = 0
+	f.Topics = []string{"A", "B", "C"}
+	e, _, _, _ := newEngine(t, true, f)
+	e.Tick(context.Background())
+	e.Tick(context.Background()) // the first story is still queued: no second one yet
+	if n := len(e.List()); n != 1 {
+		t.Fatalf("a flow must not queue a second story while one is unfinished, got %d", n)
+	}
+	e.RunQueued(context.Background())
+	e.Tick(context.Background())
+	e.RunQueued(context.Background())
+	e.Tick(context.Background())
+	if n := len(e.List()); n != 3 {
+		t.Fatalf("with no daily limit the flow keeps going until its topics run out, got %d stories", n)
 	}
 }
 

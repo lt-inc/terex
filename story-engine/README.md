@@ -62,7 +62,7 @@ GOWORK=off go run ./cmd/story-engine story -topic "Белорусская опе
 | POST | `/stories/{id}/retry` | вернуть `failed` / `skipped` в очередь |
 
 Потоки задаются файлом `flows.json` (ConfigMap `terex-story-engine-flows`). Пока `enabled: false`, поток сам ничего
-не запускает; `accounts` пустой — ролик остаётся в MinIO. `daily_limit` — сколько историй поток запускает в UTC-сутки,
+не запускает; `accounts` пустой — ролик остаётся в MinIO. `daily_limit` — сколько историй поток запускает в UTC-сутки (`0` — без лимита, но не больше одной незавершённой истории потока),
 `publish_delay_hours` разносит публикации внутри суток.
 
 Статусы: `queued` → `running` → `rendered` (видео готово, в terex не отправлено) → `submitted` (задача создана);

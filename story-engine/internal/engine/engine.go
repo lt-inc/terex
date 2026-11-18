@@ -47,8 +47,8 @@ type Flow struct {
 	Rate     string   `json:"rate,omitempty"`
 	Extra    string   `json:"extra,omitempty"` // niche instructions for the writer
 	Accounts []string `json:"accounts,omitempty"`
-	// DailyLimit is how many stories the flow starts per UTC day. Enabled=false never starts any
-	// on its own (stories can still be requested through the API).
+	// DailyLimit is how many stories the flow starts per UTC day; 0 = no limit. Enabled=false never
+	// starts any on its own (stories can still be requested through the API).
 	DailyLimit  int    `json:"daily_limit"`
 	ApproveMode string `json:"approve_mode,omitempty"`
 	Enabled     bool   `json:"enabled"`
@@ -277,19 +277,34 @@ func (e *Engine) pickTopic(ctx context.Context, f Flow) (string, error) {
 	return pool[n.Int64()], nil
 }
 
-// Tick starts stories for enabled flows that are below their daily limit.
+// Tick starts a story for every enabled flow that has room. DailyLimit 0 means no daily limit;
+// even then a flow never has more than one unfinished story, so the queue cannot pile up.
 func (e *Engine) Tick(ctx context.Context) {
 	for _, f := range e.Flows {
-		if !f.Enabled || f.DailyLimit <= 0 {
+		if !f.Enabled {
 			continue
 		}
-		if e.countToday(f.ID) >= f.DailyLimit {
+		if f.DailyLimit > 0 && e.countToday(f.ID) >= f.DailyLimit {
+			continue
+		}
+		if e.unfinished(f.ID) {
 			continue
 		}
 		if _, err := e.Enqueue(ctx, f.ID, ""); err != nil {
 			slog.WarnContext(ctx, "cannot start a story", "flow", f.ID, "err", err)
 		}
 	}
+}
+
+func (e *Engine) unfinished(flow string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, s := range e.stories {
+		if s.FlowID == flow && (s.Status == StatusQueued || s.Status == StatusRunning) {
+			return true
+		}
+	}
+	return false
 }
 
 // Next claims the oldest queued story, or reports none.
