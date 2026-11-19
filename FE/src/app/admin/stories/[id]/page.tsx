@@ -2,9 +2,12 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
+import PublishPanel from "@/components/story/PublishPanel";
 import StatusBadge from "@/components/story/StatusBadge";
+import { fetchAccountsList } from "@/lib/api";
 import { fetchStory, fetchStoryVideo, isActive, retryStory, seconds, usd } from "@/lib/story";
 import type { StoryVideoLinks } from "@/lib/story";
+import type { AccountRecord } from "@/types";
 import type { Story } from "@/types/story";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -16,6 +19,8 @@ export default function StoryPage() {
   const [error, setError] = useState("");
   const [links, setLinks] = useState<StoryVideoLinks | undefined>();
   const [copied, setCopied] = useState(false);
+  const [videoError, setVideoError] = useState(false);
+  const [accounts, setAccounts] = useState<AccountRecord[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -29,6 +34,9 @@ export default function StoryPage() {
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    fetchAccountsList().then(setAccounts, () => setAccounts([]));
+  }, []);
 
   // Links are short-lived and only exist once the video does; ask again when the story changes.
   const hasVideo = story?.status === "rendered" || story?.status === "submitted";
@@ -39,7 +47,12 @@ export default function StoryPage() {
     }
     let cancelled = false;
     fetchStoryVideo(id)
-      .then((l) => !cancelled && setLinks(l))
+      .then((l) => {
+        if (!cancelled) {
+          setLinks(l);
+          setVideoError(false);
+        }
+      })
       .catch((e) => !cancelled && setError(msg(e)));
     return () => {
       cancelled = true;
@@ -93,7 +106,13 @@ export default function StoryPage() {
       {links && (
         <section className={`${card} flex flex-col items-start gap-3`}>
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Превью</h2>
-          <video src={links.video_url} controls playsInline preload="metadata" className="max-h-[70vh] rounded-xl bg-black" />
+          <video src={links.video_url} controls playsInline preload="metadata" onError={() => setVideoError(true)} onLoadedMetadata={() => setVideoError(false)} className="max-h-[70vh] rounded-xl bg-black" />
+          {videoError && (
+            <p role="alert" className="max-w-xl text-sm text-amber-200">
+              Браузер не смог загрузить видео по ссылке хранилища ({new URL(links.video_url).host}). Обычно это значит, что у story-engine
+              S3_PUBLIC_ENDPOINT указывает не на S3 API MinIO (нужен тот же адрес, что у gpu-be), или ссылка истекла — обновите страницу.
+            </p>
+          )}
           <div className="flex flex-wrap gap-2 text-sm">
             <a href={links.video_url} download className="rounded-lg bg-slate-700 px-3 py-2 hover:bg-slate-600">Скачать mp4</a>
             <button type="button" onClick={() => void copyCredits()} className="rounded-lg bg-slate-700 px-3 py-2 hover:bg-slate-600">
@@ -103,6 +122,8 @@ export default function StoryPage() {
         </section>
       )}
 
+      {hasVideo && <PublishPanel story={story} accounts={accounts} onPublished={setStory} />}
+
       <section className={`${card} grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4`}>
         <Fact label="Статья">{story.wiki_url ? <a href={story.wiki_url} target="_blank" rel="noopener noreferrer" className="text-indigo-300 hover:underline">{story.topic}</a> : story.topic}</Fact>
         <Fact label="Длина">{seconds(story.seconds)}</Fact>
@@ -110,8 +131,8 @@ export default function StoryPage() {
         <Fact label="Попыток">{story.attempts}</Fact>
         <Fact label="Поток">{story.flow_id}</Fact>
         <Fact label="Голос">{script?.voice ?? "—"}</Fact>
-        <Fact label="Задача в Terex">{story.terex_job_id ? <Link href="/admin/jobs" className="text-indigo-300 hover:underline">{story.terex_job_id}</Link> : "—"}</Fact>
-        <Fact label="Публикация">{story.publish_at ? new Date(story.publish_at).toLocaleString("ru-RU") : "по расписанию задачи"}</Fact>
+        <Fact label="Слот потока">{story.publish_at ? new Date(story.publish_at).toLocaleString("ru-RU") : "сразу после готовности"}</Fact>
+        <Fact label="Запрос">{story.query ? `«${story.query}» → найдена статья` : "название статьи"}</Fact>
       </section>
 
       {script && (

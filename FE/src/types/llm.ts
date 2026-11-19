@@ -1,5 +1,5 @@
 export type LLMProvider = "openrouter" | "anthropic";
-export type LLMScope = "clips" | "news";
+export type LLMScope = "clips" | "news" | "stories";
 
 export interface LLMSettings {
   provider: LLMProvider;

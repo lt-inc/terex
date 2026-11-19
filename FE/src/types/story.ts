@@ -1,4 +1,5 @@
 export type StoryStatus = "queued" | "running" | "rendered" | "submitted" | "skipped" | "failed";
+export type ApproveMode = "by_approve" | "auto_approve";
 
 export interface StoryFlow {
   id: string;
@@ -6,12 +7,16 @@ export interface StoryFlow {
   language: string;
   category?: string;
   topics?: string[];
+  theme?: string;
   voice?: string;
-  accounts?: string[];
+  rate?: string;
+  extra?: string;
+  account_ids?: number[];
   daily_limit: number;
-  approve_mode?: string;
+  approve_mode?: ApproveMode;
   enabled: boolean;
   publish_delay_hours?: number;
+  updated?: string;
 }
 
 export interface StoryPicture {
@@ -40,10 +45,26 @@ export interface StoryScript {
   sentences: StorySentence[];
 }
 
+export interface StoryPublication {
+  terex_job_id: string;
+  account_ids: number[];
+  approve_mode: ApproveMode;
+  start_at?: string;
+  by: "flow" | "panel";
+  at: string;
+}
+
+export interface StoryPublishRequest {
+  account_ids: number[];
+  approve_mode: ApproveMode;
+  start_at?: string;
+}
+
 export interface Story {
   id: string;
   flow_id: string;
   topic: string;
+  query?: string;
   lang: string;
   status: StoryStatus;
   stage?: string;
@@ -55,6 +76,7 @@ export interface Story {
   wiki_url?: string;
   seconds?: number;
   terex_job_id?: string;
+  publications?: StoryPublication[];
   attempts: number;
   publish_at?: string;
   created: string;

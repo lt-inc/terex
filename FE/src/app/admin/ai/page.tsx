@@ -2,10 +2,10 @@
 import { useCallback, useEffect, useState } from "react";
 import ProviderCard from "@/components/llm/ProviderCard";
 import UsageDashboard from "@/components/llm/UsageDashboard";
-import { fetchLLMModels, fetchLLMOverview, fetchLLMUsage } from "@/lib/llm";
+import { SCOPE_LABEL, USAGE_LABEL, USAGE_SOURCES, fetchLLMModels, fetchLLMOverview, fetchLLMUsage } from "@/lib/llm";
 import type { LLMModels, LLMOverview, LLMScope, LLMUsageRow } from "@/types/llm";
 
-const SCOPES: LLMScope[] = ["clips", "news"];
+const SCOPES: LLMScope[] = ["clips", "stories", "news"];
 const PERIODS = [1, 7, 30, 90];
 const button = "rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600 disabled:opacity-40";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -19,9 +19,9 @@ export default function AIPage() {
   const [usageErrors, setUsageErrors] = useState<string[]>([]);
 
   const loadUsage = useCallback(async (period: number) => {
-    const res = await Promise.allSettled(SCOPES.map((s) => fetchLLMUsage(s, period)));
+    const res = await Promise.allSettled(USAGE_SOURCES.map((s) => fetchLLMUsage(s, period)));
     setRows(res.flatMap((r) => (r.status === "fulfilled" ? r.value.rows : [])));
-    setUsageErrors(res.flatMap((r, i) => (r.status === "rejected" ? [`Расход (${SCOPES[i] === "clips" ? "клипы" : "новости"}): ${msg(r.reason)}`] : [])));
+    setUsageErrors(res.flatMap((r, i) => (r.status === "rejected" ? [`Расход (${USAGE_LABEL[USAGE_SOURCES[i]]}): ${msg(r.reason)}`] : [])));
   }, []);
 
   const loadOverviews = useCallback(async () => {
@@ -30,7 +30,7 @@ export default function AIPage() {
     const errs: string[] = [];
     res.forEach((r, i) => {
       if (r.status === "fulfilled") next[SCOPES[i]] = r.value;
-      else errs.push(`${SCOPES[i] === "clips" ? "Клипы" : "Новости"}: ${msg(r.reason)}`);
+      else errs.push(`${SCOPE_LABEL[SCOPES[i]]}: ${msg(r.reason)}`);
     });
     setOverviews(next);
     setErrors(errs);
