@@ -34,6 +34,10 @@ test("validation mirrors the collector's limits", () => {
   assert.ok(bad({ max_chars: 100 }));
   assert.ok(bad({ model: "two words" }));
   assert.ok(bad({ posts_per_day: 1.5 }));
+  assert.match(bad({ comment_rate: 101 }), /админа/i);
+  assert.ok(bad({ comment_rate: -1 }));
+  assert.ok(bad({ comment_prompt: "я".repeat(1001) }));
+  assert.equal(bad({ comment_rate: 15, comment_prompt: "Ироничный геймер" }), null);
 });
 
 test("a flow cannot be enabled without a channel and sources", () => {

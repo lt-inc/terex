@@ -6,6 +6,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -59,7 +60,8 @@ type Service struct {
 	sealer           *Sealer
 	log              *slog.Logger
 	now              func() time.Time
-	pipeMu           sync.Mutex // one pipeline pass at a time (tick, "fetch now", "generate now")
+	roll             func() float64 // uniform [0,1): picks the drafts that may carry an admin comment
+	pipeMu           sync.Mutex     // one pipeline pass at a time (tick, "fetch now", "generate now")
 	pubMu            sync.Mutex
 	stateMu          sync.Mutex
 	lastTick         time.Time
@@ -69,7 +71,7 @@ type Service struct {
 }
 
 func New(cfg Config, store *postgres.Store, feeds *feed.Client, pages *extract.Client, l *llm.Client, tg *telegram.Client, sealer *Sealer, log *slog.Logger) *Service {
-	s := &Service{cfg: cfg, store: store, feeds: feeds, pages: pages, llm: l, tg: tg, sealer: sealer, log: log, now: time.Now}
+	s := &Service{cfg: cfg, store: store, feeds: feeds, pages: pages, llm: l, tg: tg, sealer: sealer, log: log, now: time.Now, roll: rand.Float64}
 	if l != nil {
 		l.Record = s.recordLLMUsage
 	}

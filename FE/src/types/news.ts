@@ -57,6 +57,9 @@ export interface NewsFlow {
   use_emoji: boolean;
   use_hashtags: boolean;
   footer: string;
+  // Share of drafts (0-100 %) that may end with a short remark "from the admin", and the admin's voice.
+  comment_rate: number;
+  comment_prompt: string;
   source_ids: number[];
   // Public site: long-form articles from the same stories, with their own review queue.
   site_enabled: boolean;
