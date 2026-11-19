@@ -57,8 +57,8 @@ terex/
   stats-collector/    # image terex-stats-collector: YouTube channel/video stats -> yt_stats schema -> Grafana (docs/YOUTUBE-STATS.ru.md)
   # YouTube flows (find popular Shorts and republish) live inside main-be: internal/service/ytflow, docs/YOUTUBE-FLOWS.ru.md
   news-collector/     # image terex-news-collector: RSS/Google News -> stories -> LLM posts -> Telegram channels; panel tab /admin/news (docs/NEWS-COLLECTOR.ru.md)
-  story-engine/       # image terex-story-engine: Wikipedia article -> LLM script -> fact-check -> Commons pictures -> narration -> ffmpeg video -> terex job (README in the folder, plan in docs/STORY-FARM.ru.md)
-  tts/                # image terex-tts: Russian speech over HTTP (Silero v4, CPU), used by story-engine
+  story-engine/       # image terex-story-engine: Wikipedia article (or a free-form request / a flow theme) -> LLM script -> fact-check -> Commons pictures -> narration -> ffmpeg video -> terex job (whole clip with title/description/attribution); flows edited in the panel tab Stories (README in the folder, plan in docs/STORY-FARM.ru.md)
+  tts/                # image terex-tts: Russian speech over HTTP (Silero v5, CPU), used by story-engine
   docker-compose.yml  # local stack; docker-compose.gpu.yml = overlay for the GPU host
   go.work             # ties proto + main-be + gpu-be
 ```
@@ -123,11 +123,12 @@ Tests: `cd story-engine && GOWORK=off go test ./...`, `cd tts && python -m pytes
 | YouTube flows | `/youtube/flows`, `/flows/{id}/{run,sources,candidates}`, `/youtube/quota`; see `docs/YOUTUBE-FLOWS.ru.md` |
 | AI | `GET /llm` (clips scope: panel choice, effective provider/model, gpu-be keys + OpenRouter key spend), `PUT /llm/settings` `{provider, openrouter_model, anthropic_model, effort}`, `GET /llm/usage?days=N` (per day × service × operation × provider × model), `GET /llm/models` (OpenRouter list, cached 1 h); the news scope is the same API at `/api/news/llm*` |
 | News | `/api/news/*` is proxied to news-collector (`NEWS_COLLECTOR_URL`, bearer `NEWS_SERVICE_TOKEN`): sources, Telegram channels, flows, posts; see `docs/NEWS-COLLECTOR.ru.md` |
+| Stories | `/api/story/*` is proxied to story-engine (`STORY_ENGINE_URL`, bearer `STORY_SERVICE_TOKEN`): `GET/POST /flows`, `PUT/DELETE /flows/{id}`, `GET/POST /stories`, `GET /stories/{id}`, `/stories/{id}/{video,retry,publish}`; AI scope at `GET /api/llm/stories`, `PUT /api/llm/stories/settings` |
 | Health | `GET /healthz` |
 
 ## Database (PostgreSQL `main`, goose migration `main-be/migrations/001_init.sql`)
 
-`llm_settings`, `llm_usage` (runtime LLM switch, migration `025`, usage kept 400 days) · `yt_flows`, `yt_flow_sources`, `yt_candidates`, `yt_uses`, `yt_quota`, `yt_quota_breaker` (YouTube flows, migration `021`) · `accounts`, `banners`, `backgrounds` (name, note, bucket, file_name) · `channels` (yt_channel_id, approve_mode, enabled, spec jsonb) · `seen_videos` · `jobs` (slice_mode `highlights|full`, approve_mode, status `pending|queued|processing|done|failed`, fail_place) · `sub_jobs` (banner variant + accounts + schedule + step) · `clips` (bucket/object, banner_object, idx, approval) · `publications` (clip × account, status `scheduled|sent|published|failed`).
+`llm_settings`, `llm_usage` (runtime LLM switch, migration `025`, usage kept 400 days) · `yt_flows`, `yt_flow_sources`, `yt_candidates`, `yt_uses`, `yt_quota`, `yt_quota_breaker` (YouTube flows, migration `021`) · `accounts`, `banners`, `backgrounds` (name, note, bucket, file_name) · `channels` (yt_channel_id, approve_mode, enabled, spec jsonb) · `seen_videos` · `jobs` (slice_mode `highlights|full|whole`, approve_mode, status `pending|queued|processing|done|failed`, fail_place, `meta_title`/`meta_description`/`meta_hashtags` = publication metadata a job brings, migration `026`) · `sub_jobs` (banner variant + accounts + schedule + step) · `clips` (bucket/object, banner_object, idx, approval) · `publications` (clip × account, status `scheduled|sent|published|failed`).
 
 Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.idx × publish_step` minutes. Banner variants: each distinct sub-job banner is rendered as its own clip set; a clip is published by the sub-job whose banner matches.
 
@@ -145,7 +146,7 @@ Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.i
 | `STATE_DIR`, `TMP_DIR` | gpu-be | `/data/state`, `/tmp/terex` |
 | `WHISPER_BIN`, `WHISPER_MODEL` | gpu-be | `whisper`, `base` |
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | gpu-be | — , `openrouter/free` |
-| `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | gpu-be, news-collector | `openrouter` (or `anthropic`), — , `claude-opus-5-5`; these are only defaults: the panel tab *AI* (`/admin/ai`) switches provider/model/effort at runtime (a provider needs its key in env); gpu-be sends `LLM_REASONING_EFFORT` to either provider; news embeddings always use OpenRouter |
+| `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | gpu-be, news-collector, story-engine | `openrouter` (or `anthropic`), — , `claude-opus-5-5`; these are only defaults: the panel tab *AI* (`/admin/ai`) switches provider/model/effort at runtime (a provider needs its key in env); gpu-be sends `LLM_REASONING_EFFORT` to either provider; news embeddings always use OpenRouter |
 | `LLM_REASONING_EFFORT`, `LLM_TIMEOUT`, `LLM_CHUNK_CHARS` | gpu-be | `medium`, `240s`, `80000` |
 | `WORKERS_PER_MODULE`, `USE_NVENC` | gpu-be | `1`, `false` |
 | `YTDLP_PROXY`, `YTDLP_COOKIES_FILE`, `YTDLP_JS_RUNTIME` | gpu-be | empty ×3. Proxy URL for yt-dlp only (`--proxy`, may hold credentials; a residential one gets past the bot check that datacenter IPs hit; empty = the process `HTTPS_PROXY`). Cookies.txt of a logged-in YouTube session (copied per run, so a read-only secret mount is fine; a missing file = no cookies, with a warning) for "Sign in to confirm you're not a bot"; JS runtime name (`node`, `deno`) for yt-dlp's YouTube extraction |
@@ -155,6 +156,8 @@ Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.i
 | `GPU_GRPC_ADDR`, `STATS_INTERVAL`, `MAX_VIDEOS_PER_CHANNEL`, `FULL_RESOLUTION_DAYS` | stats-collector | `gpu-be:9090`, `1h`, `200`, `14` |
 | `YT_FLOWS_INTERVAL`, `YT_RSS_INTERVAL`, `YT_QUOTA_DAILY`, `YT_QUOTA_RESERVE_PUBLISH`, `YT_QUOTA_RESERVE_STATS` | main-be | `1m`, `10m`, `10000`, `5000`, `1000` |
 | `NEWS_COLLECTOR_URL`, `NEWS_SERVICE_TOKEN` | main-be | empty (News tab answers 503) |
+| `STORY_ENGINE_URL`, `STORY_SERVICE_TOKEN` | main-be | empty (Stories tab and the AI stories card answer 503 / unavailable) |
+| `MAIN_COORDINATOR_ADDR`, `STORY_MODEL_WRITER`, `STORY_MODEL_CHECKER`, `STORY_MODEL_VISION`, `STORY_FACT_CHECK`, `STORY_CACHE_MAX_MB`, `STORY_LLM_PROVIDER` | story-engine | empty (no AI-tab control), `OPENROUTER_MODEL`, empty (= the AI tab model), empty (no vision check), on (`off` = quote check only), `1024` (picture + narration cache, LRU), `LLM_PROVIDER`; see `story-engine/README.md` |
 | `DATABASE_URL`, `NEWS_SERVICE_TOKEN`, `NEWS_SECRET_KEY`, `OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `NEWS_EMBEDDING_MODEL`, `NEWS_TICK_INTERVAL` | news-collector | required: first two; see `docs/NEWS-COLLECTOR.ru.md` |
 
 In production (k3s), these env vars that are actual credentials
@@ -172,7 +175,8 @@ not here.
 ## FE notes
 
 - Sidebar groups: Jobs, Accounts, Banners, Backgrounds, **Channels**, **Clips**, Twitch, **YouTube**, **News**, **AI**, plus external service links.
-- **AI** (`/admin/ai`): provider (OpenRouter/Anthropic), model and reasoning effort for clips (gpu-be, stored in main-be `llm_settings`) and news (news-collector `news_collector.llm_settings`), plus a usage dashboard. gpu-be reads the choice from main-be over the coordinator gRPC (`LLMControl`, cached 30 s, last value kept if main-be is down, env otherwise) and reports one `llm_usage` row per request; news-collector re-reads its row every tick. Cost: OpenRouter's `usage.cost` from the response, Anthropic by the list price in `proto/llmctl`; the OpenRouter key's daily/weekly/monthly spend and credits come from `/api/v1/key` and `/api/v1/credits`.
+- **AI** (`/admin/ai`): provider (OpenRouter/Anthropic), model and reasoning effort for clips (gpu-be), stories (story-engine; both stored in main-be `llm_settings`, scopes `clips` / `stories`) and news (news-collector `news_collector.llm_settings`), plus a usage dashboard. gpu-be and story-engine read the choice from main-be over the coordinator gRPC (`LLMControl`, cached 30 s, last value kept if main-be is down, env otherwise; story-engine needs `MAIN_COORDINATOR_ADDR`) and report one `llm_usage` row per request; news-collector re-reads its row every tick. Cost: OpenRouter's `usage.cost` from the response, Anthropic by the list price in `proto/llmctl`; the OpenRouter key's daily/weekly/monthly spend and credits come from `/api/v1/key` and `/api/v1/credits`.
+- **Stories** (`/admin/stories`): automatic flows (topics list / Wikipedia category / free-form theme the LLM turns into articles; voice; accounts of any platform; manual or automatic approval; daily limit) stored by story-engine in MinIO (`flows/<id>.json`; the `flows.json` ConfigMap only seeds the first start). A finished story is published from its page to chosen accounts: story-engine creates an ordinary job (`sliceMode: whole`, account `targets` with a UTC `start_at`, `title`/`description`/`hashtags` — the description carries the Commons attribution), so the clip shows up in Clips and its publications in the calendar. The same account cannot get the same story twice.
 - Upload pages (banners/backgrounds) do presign → browser `PUT` to MinIO → register; they keep a localStorage draft.
 - Removed with the Go rewrite: warmup jobs and "capture auth via noVNC" (no backend yet).
 - FE → MinIO needs CORS (MinIO default allows all origins).
