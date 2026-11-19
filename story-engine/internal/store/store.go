@@ -25,6 +25,7 @@ type Store interface {
 	GetJSON(ctx context.Context, key string, v any) error
 	List(ctx context.Context, prefix string) ([]string, error)
 	PutFile(ctx context.Context, key, path, contentType string) error
+	Delete(ctx context.Context, key string) error
 	// PresignGet returns a URL the downloader can fetch without credentials (cluster-internal address).
 	PresignGet(ctx context.Context, key string, ttl time.Duration) (string, error)
 	// PresignPublicGet is the same for a browser: it carries the public MinIO address.
@@ -108,6 +109,10 @@ func (s *S3) List(ctx context.Context, prefix string) ([]string, error) {
 	return out, nil
 }
 
+func (s *S3) Delete(ctx context.Context, key string) error {
+	return s.c.RemoveObject(ctx, s.bucket, key, minio.RemoveObjectOptions{})
+}
+
 func (s *S3) PutFile(ctx context.Context, key, path, contentType string) error {
 	_, err := s.c.FPutObject(ctx, s.bucket, key, path, minio.PutObjectOptions{ContentType: contentType})
 	return err
@@ -175,6 +180,13 @@ func (d Dir) List(_ context.Context, prefix string) ([]string, error) {
 	})
 	sort.Strings(out)
 	return out, err
+}
+
+func (d Dir) Delete(_ context.Context, key string) error {
+	if err := os.Remove(d.path(key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (d Dir) PutFile(_ context.Context, key, path, _ string) error {

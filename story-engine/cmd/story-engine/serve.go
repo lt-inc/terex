@@ -14,9 +14,15 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"terex/proto/llmctl"
+	"terex/proto/workflow"
 	"terex/story-engine/internal/commons"
 	"terex/story-engine/internal/engine"
 	"terex/story-engine/internal/llm"
+	"terex/story-engine/internal/llmcontrol"
 	"terex/story-engine/internal/pipeline"
 	"terex/story-engine/internal/produce"
 	"terex/story-engine/internal/server"
@@ -60,29 +66,59 @@ func serve(ctx context.Context) error {
 		}
 	}
 
+	// The env gives the defaults of the AI tab's "stories" scope; the panel's choice overrides them.
 	writer := envOr("STORY_MODEL_WRITER", os.Getenv("OPENROUTER_MODEL"))
-	if writer == "" {
-		return errors.New("STORY_MODEL_WRITER (or OPENROUTER_MODEL) is required")
-	}
-	models := engine.Models{Writer: writer, Checker: envOr("STORY_MODEL_CHECKER", writer), Vision: os.Getenv("STORY_MODEL_VISION")}
-	client := llm.New(os.Getenv("OPENROUTER_BASE_URL"), mustEnv("OPENROUTER_API_KEY"))
+	client := llm.New(os.Getenv("OPENROUTER_BASE_URL"), os.Getenv("OPENROUTER_API_KEY"))
 	client.ReasoningEffort = envOr("STORY_REASONING_EFFORT", "medium")
+	client.AnthropicKey = os.Getenv("ANTHROPIC_API_KEY")
+	client.Defaults = llmctl.Settings{
+		Provider:        envOr("STORY_LLM_PROVIDER", envOr("LLM_PROVIDER", llmctl.ProviderOpenRouter)),
+		OpenRouterModel: writer,
+		AnthropicModel:  envOr("ANTHROPIC_MODEL", "claude-opus-5-5"),
+	}
+	if client.APIKey == "" && client.AnthropicKey == "" {
+		return errors.New("OPENROUTER_API_KEY or ANTHROPIC_API_KEY is required")
+	}
+	if addr := os.Getenv("MAIN_COORDINATOR_ADDR"); addr != "" {
+		conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		ctl := llmcontrol.New(workflow.NewLLMControlClient(conn), llmctl.ScopeStories)
+		client.Settings, client.Record = ctl.Settings, ctl.Record
+		go ctl.Run(ctx)
+	} else {
+		slog.Warn("MAIN_COORDINATOR_ADDR is empty: the AI tab cannot switch the model and does not see the usage")
+	}
+	// A checker equal to the writer is not a pinned model: both follow the panel.
+	checker := os.Getenv("STORY_MODEL_CHECKER")
+	if checker == writer {
+		checker = ""
+	}
+	models := engine.Models{Checker: checker, FactCheck: os.Getenv("STORY_FACT_CHECK") != "off", Vision: os.Getenv("STORY_MODEL_VISION")}
 
 	work := envOr("STORY_WORK_DIR", "/work")
 	cm := commons.New(filepath.Join(work, "images"))
+	renderer := produce.Renderer{Cfg: produce.Config{
+		Work: work, TTSURL: envOr("TTS_URL", "http://terex-tts.admin.svc:8000"), Fonts: envOr("STORY_FONTS", "/opt/story/fonts"),
+		FontFamily: "Montserrat ExtraBold", Encoder: envOr("STORY_ENCODER", "libx264"), FFmpeg: "ffmpeg", Seed: 7, Commons: cm,
+		Concurrency: intEnv("STORY_CONCURRENCY", 1),
+	}, CacheMaxBytes: int64(intEnv("STORY_CACHE_MAX_MB", 1024)) << 20}
+	// A restart (or a crash mid-render) can leave scratch behind; start within the limit.
+	renderer.Cleanup(ctx)
 	e := engine.New(&engine.Engine{
 		Store: s3, LLM: client,
 		Wiki:   func(lang string) engine.Wikipedia { return wiki.New(lang) },
 		Picker: &pipeline.Picker{Commons: cm, LLM: client, VisionModel: models.Vision},
-		Render: produce.Renderer{Cfg: produce.Config{
-			Work: work, TTSURL: envOr("TTS_URL", "http://terex-tts.admin.svc:8000"), Fonts: envOr("STORY_FONTS", "/opt/story/fonts"),
-			FontFamily: "Montserrat ExtraBold", Encoder: envOr("STORY_ENCODER", "libx264"), FFmpeg: "ffmpeg", Seed: 7, Commons: cm,
-			Concurrency: intEnv("STORY_CONCURRENCY", 1),
-		}},
+		Render: renderer,
 		Models: models, Flows: flows, WorkDir: filepath.Join(work, "stories"),
 	})
 	if u := os.Getenv("TEREX_URL"); u != "" {
 		e.Terex = terex.New(u)
+	}
+	if err := e.LoadFlows(ctx); err != nil {
+		return err
 	}
 	if err := e.Load(ctx); err != nil {
 		return err
@@ -123,7 +159,8 @@ func serve(ctx context.Context) error {
 		defer cancel()
 		srv.Shutdown(shut)
 	}()
-	slog.Info("story-engine started", "addr", srv.Addr, "flows", len(flows), "terex", e.Terex != nil, "writer", models.Writer, "checker", models.Checker, "vision", models.Vision != "")
+	cur := client.Current(ctx)
+	slog.Info("story-engine started", "addr", srv.Addr, "flows", len(e.ListFlows()), "terex", e.Terex != nil, "provider", cur.Provider, "model", cur.Model(), "checker", models.Checker, "vision", models.Vision != "")
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

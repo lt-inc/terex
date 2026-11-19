@@ -1,5 +1,5 @@
 // Package terex submits finished videos to terex-main-be as ordinary jobs, so approval, the
-// calendar and YouTube publishing work exactly as for any other video.
+// calendar and publishing (YouTube, TikTok) work exactly as for any other video.
 package terex
 
 import (
@@ -22,35 +22,43 @@ func New(baseURL string) *Client {
 	return &Client{BaseURL: strings.TrimRight(baseURL, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 }
 
-// Schedule mirrors main-be domain.PublishSchedule: first publication at Date+Time, then every Step minutes.
-type Schedule struct {
-	Date string `json:"date"`
-	Time string `json:"time"`
-	Step int    `json:"step"`
-}
-
 type Submission struct {
-	VideoURL      string   // a link terex-gpu-be can download (presigned, internal)
-	Accounts      []string // YouTube account names as shown in terex
-	ApproveMode   string   // by_approve | auto_approve
-	PublishAt     *time.Time
-	DurationLimit int // minVideoDuration: larger than the video, so "full" mode keeps it whole
+	VideoURL    string  // a link terex-gpu-be can download (presigned, internal)
+	AccountIDs  []int64 // terex accounts of any platform
+	ApproveMode string  // by_approve | auto_approve
+	// StartAt is the publication time of every account; nil = as soon as the clip is approved.
+	StartAt *time.Time
+	// Title, Description and Hashtags become the clip's publication metadata.
+	Title       string
+	Description string
+	Hashtags    []string
 }
 
-// card is the part of main-be domain.VideoCard that matters here.
+// target mirrors main-be domain.AccountTarget (start_at is UTC, no timezone guessing).
+type target struct {
+	AccountID       int64      `json:"account_id"`
+	StartAt         *time.Time `json:"start_at"`
+	IntervalSeconds int        `json:"interval_seconds"`
+	Timezone        string     `json:"timezone"`
+}
+
+// card is the part of main-be domain.VideoCard that matters here. "whole" republishes the file as
+// one clip: no transcription, no slicing; vertical/subtitles are off because the video has both.
 type card struct {
-	YoutubeURL        string              `json:"youtubeUrl"`
-	MakeVertical      bool                `json:"makeVertical"`
-	AddSubtitles      bool                `json:"addSubtitles"`
-	SliceMode         string              `json:"sliceMode"`
-	MinVideoDuration  int                 `json:"minVideoDuration"`
-	ApproveMode       string              `json:"approveMode"`
-	YoutubeAccounts   []string            `json:"youtubeAccounts"`
-	TiktokAccounts    []string            `json:"tiktokAccounts"`
-	InstagramAccounts []string            `json:"instagramAccounts"`
-	Schedules         map[string]Schedule `json:"schedules"`
-	Banners           []any               `json:"banners"`
-	Targets           []any               `json:"targets"`
+	YoutubeURL        string   `json:"youtubeUrl"`
+	MakeVertical      bool     `json:"makeVertical"`
+	AddSubtitles      bool     `json:"addSubtitles"`
+	SliceMode         string   `json:"sliceMode"`
+	ApproveMode       string   `json:"approveMode"`
+	YoutubeAccounts   []string `json:"youtubeAccounts"`
+	TiktokAccounts    []string `json:"tiktokAccounts"`
+	InstagramAccounts []string `json:"instagramAccounts"`
+	Schedules         struct{} `json:"schedules"`
+	Banners           []any    `json:"banners"`
+	Targets           []target `json:"targets"`
+	Title             string   `json:"title,omitempty"`
+	Description       string   `json:"description,omitempty"`
+	Hashtags          []string `json:"hashtags,omitempty"`
 }
 
 func buildCard(s Submission) card {
@@ -58,25 +66,25 @@ func buildCard(s Submission) card {
 	if mode != "auto_approve" {
 		mode = "by_approve"
 	}
-	limit := s.DurationLimit
-	if limit <= 0 {
-		limit = 240
-	}
 	c := card{
-		YoutubeURL: s.VideoURL, MakeVertical: false, AddSubtitles: false, SliceMode: "full", MinVideoDuration: limit,
-		ApproveMode: mode, YoutubeAccounts: s.Accounts, TiktokAccounts: []string{}, InstagramAccounts: []string{},
-		Schedules: map[string]Schedule{}, Banners: []any{}, Targets: []any{},
+		YoutubeURL: s.VideoURL, SliceMode: "whole", ApproveMode: mode,
+		YoutubeAccounts: []string{}, TiktokAccounts: []string{}, InstagramAccounts: []string{}, Banners: []any{},
+		Title: s.Title, Description: s.Description, Hashtags: s.Hashtags,
 	}
-	if s.PublishAt != nil {
-		t := s.PublishAt.UTC()
-		c.Schedules["youtube"] = Schedule{Date: t.Format("2006-01-02"), Time: t.Format("15:04"), Step: 0}
+	for _, id := range s.AccountIDs {
+		var at *time.Time
+		if s.StartAt != nil {
+			t := s.StartAt.UTC()
+			at = &t
+		}
+		c.Targets = append(c.Targets, target{AccountID: id, StartAt: at, Timezone: "UTC"})
 	}
 	return c
 }
 
 // CreateJob returns the id of the job created in terex.
 func (c *Client) CreateJob(ctx context.Context, s Submission) (string, error) {
-	if len(s.Accounts) == 0 {
+	if len(s.AccountIDs) == 0 {
 		return "", fmt.Errorf("terex: no accounts to publish to")
 	}
 	body, _ := json.Marshal(buildCard(s))

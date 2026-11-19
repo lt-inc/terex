@@ -33,16 +33,34 @@ func articleText() string {
 	return b.String()
 }
 
-type fakeWiki struct{ members []string }
+type fakeWiki struct {
+	members []string
+	search  map[string][]string // query -> titles
+}
 
 func (f fakeWiki) Fetch(_ context.Context, title string) (wiki.Article, error) {
 	if title == "Нет такой" {
 		return wiki.Article{}, fmt.Errorf("not found")
 	}
+	if strings.HasPrefix(title, "битва под") {
+		return wiki.Article{}, fmt.Errorf("%w: %q", wiki.ErrNotFound, title)
+	}
 	return wiki.Article{Title: title, URL: "https://ru.wikipedia.org/wiki/" + title, Extract: articleText()}, nil
 }
 func (f fakeWiki) CategoryMembers(context.Context, string, int) ([]string, error) {
 	return f.members, nil
+}
+func (f fakeWiki) Search(_ context.Context, q string, _ int) ([]string, error) {
+	return f.search[q], nil
+}
+func (f fakeWiki) Resolve(_ context.Context, titles []string) ([]string, error) {
+	var out []string
+	for _, t := range titles {
+		if !strings.HasPrefix(t, "Выдумка") {
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 type fakeCommons struct{}
@@ -83,6 +101,11 @@ func llmServer(t *testing.T, evidenceOK bool, writerCalls *int32) *llm.Client {
 			Messages []struct{ Content any } `json:"messages"`
 		}
 		json.NewDecoder(r.Body).Decode(&req)
+		if len(req.Messages) > 0 && strings.Contains(fmt.Sprint(req.Messages[0].Content), "редактор образовательного канала") {
+			answer := `{"titles":["Выдумка 1","A","Курская битва"]}`
+			json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]string{"content": answer}}}})
+			return
+		}
 		var sents []map[string]any
 		for i := 1; i <= 10; i++ {
 			ev := fmt.Sprintf(sentenceText, i)
@@ -107,7 +130,9 @@ func newEngine(t *testing.T, evidenceOK bool, flows ...Flow) (*Engine, *fakeRend
 	r, tx := &fakeRender{}, &fakeTerex{}
 	c := llmServer(t, evidenceOK, &calls)
 	e := New(&Engine{
-		Store: store.Dir{Root: t.TempDir()}, LLM: c, Wiki: func(string) Wikipedia { return fakeWiki{members: []string{"A", "B"}} },
+		Store: store.Dir{Root: t.TempDir()}, LLM: c, Wiki: func(string) Wikipedia {
+			return fakeWiki{members: []string{"A", "B"}, search: map[string][]string{"битва под москвой": {"Нет такой", "Битва за Москву"}}}
+		},
 		Picker: &pipeline.Picker{Commons: fakeCommons{}, LLM: c}, Render: r, Terex: tx,
 		Models: Models{Writer: "w"}, Flows: flows, WorkDir: t.TempDir(),
 		Now: func() time.Time { return time.Date(2026, 11, 18, 10, 0, 0, 0, time.UTC) },
@@ -115,7 +140,7 @@ func newEngine(t *testing.T, evidenceOK bool, flows ...Flow) (*Engine, *fakeRend
 	return e, r, tx, &calls
 }
 
-var flow = Flow{ID: "ww2", Name: "WW2", Language: "ru", Accounts: []string{"acc"}, DailyLimit: 2, Enabled: true, Category: "Cat"}
+var flow = Flow{ID: "ww2", Name: "WW2", Language: "ru", AccountIDs: []int64{7}, DailyLimit: 2, Enabled: true, Category: "Cat"}
 
 func TestHappyPathRendersUploadsAndSubmits(t *testing.T) {
 	e, r, tx, _ := newEngine(t, true, flow)
@@ -131,7 +156,7 @@ func TestHappyPathRendersUploadsAndSubmits(t *testing.T) {
 	if got.CostUSD <= 0 || got.Seconds != 70 || len(got.Pictures) != 10 {
 		t.Fatalf("cost %v seconds %v pictures %d", got.CostUSD, got.Seconds, len(got.Pictures))
 	}
-	if r.calls != 1 || len(tx.got) != 1 || tx.got[0].Accounts[0] != "acc" {
+	if r.calls != 1 || len(tx.got) != 1 || tx.got[0].AccountIDs[0] != 7 || tx.got[0].Title != "Заголовок" || !strings.Contains(tx.got[0].Description, "Изображения") {
 		t.Fatalf("render %d submit %+v", r.calls, tx.got)
 	}
 	if _, err := e.Store.PresignGet(context.Background(), got.VideoKey, time.Hour); err != nil {

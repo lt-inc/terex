@@ -6,5 +6,6 @@ use (
 	./news-collector
 	./proto
 	./stats-collector
+	./story-engine
 	./twitch-collector
 )

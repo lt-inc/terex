@@ -39,7 +39,7 @@ func storyCmd(args []string) {
 	if key == "" || writer == "" {
 		fatal(fmt.Errorf("set OPENROUTER_API_KEY and STORY_MODEL_WRITER (or OPENROUTER_MODEL)"))
 	}
-	models := engine.Models{Writer: writer, Checker: envOr("STORY_MODEL_CHECKER", writer), Vision: os.Getenv("STORY_MODEL_VISION")}
+	models := engine.Models{Writer: writer, Checker: envOr("STORY_MODEL_CHECKER", writer), FactCheck: true, Vision: os.Getenv("STORY_MODEL_VISION")}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 

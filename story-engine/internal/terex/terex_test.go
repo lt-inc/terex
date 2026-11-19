@@ -19,17 +19,22 @@ func TestCreateJobSendsAWholeVideoCard(t *testing.T) {
 		w.Write([]byte(`{"status":"queued","job_id":"abc"}`))
 	}))
 	defer s.Close()
-	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
-	id, err := New(s.URL).CreateJob(context.Background(), Submission{VideoURL: "http://m/v.mp4", Accounts: []string{"acc"}, PublishAt: &at})
+	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.FixedZone("UTC+7", 7*3600))
+	id, err := New(s.URL).CreateJob(context.Background(), Submission{VideoURL: "http://m/v.mp4", AccountIDs: []int64{3, 5}, StartAt: &at,
+		Title: "T", Description: "D", Hashtags: []string{"history"}})
 	if err != nil || id != "abc" {
 		t.Fatalf("%v %q", err, id)
 	}
-	if got["sliceMode"] != "full" || got["makeVertical"] != false || got["addSubtitles"] != false || got["approveMode"] != "by_approve" {
+	if got["sliceMode"] != "whole" || got["makeVertical"] != false || got["addSubtitles"] != false || got["approveMode"] != "by_approve" {
 		t.Fatalf("%+v", got)
 	}
-	sch := got["schedules"].(map[string]any)["youtube"].(map[string]any)
-	if sch["date"] != "2026-11-20" || sch["time"] != "09:30" {
-		t.Fatalf("%+v", sch)
+	if got["title"] != "T" || got["description"] != "D" || got["hashtags"].([]any)[0] != "history" {
+		t.Fatalf("metadata %+v", got)
+	}
+	targets := got["targets"].([]any)
+	first := targets[0].(map[string]any)
+	if len(targets) != 2 || first["account_id"] != float64(3) || first["start_at"] != "2026-11-20T02:30:00Z" {
+		t.Fatalf("targets %+v", targets)
 	}
 }
 
@@ -39,7 +44,7 @@ func TestCreateJobNeedsAccountsAndSurfacesErrors(t *testing.T) {
 	}
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "bad account", 400) }))
 	defer s.Close()
-	if _, err := New(s.URL).CreateJob(context.Background(), Submission{VideoURL: "u", Accounts: []string{"a"}}); err == nil {
+	if _, err := New(s.URL).CreateJob(context.Background(), Submission{VideoURL: "u", AccountIDs: []int64{1}}); err == nil {
 		t.Fatal("400 must surface")
 	}
 }

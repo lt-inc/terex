@@ -18,6 +18,8 @@ const (
 
 	ScopeClips = "clips" // gpu-be: highlights + subtitle translation (stored by main-be)
 	ScopeNews  = "news"  // news-collector: posts and site articles (stored by news-collector)
+	// ScopeStories is story-engine: scripts, fact-check and picture choice (stored by main-be).
+	ScopeStories = "stories"
 )
 
 var ErrInvalid = errors.New("invalid llm settings")

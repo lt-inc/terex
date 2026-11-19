@@ -130,7 +130,7 @@ func (p *Picker) vision(ctx context.Context, s Sentence, cands []commons.Image) 
 		Choice int    `json:"choice"`
 		Reason string `json:"reason"`
 	}
-	u, err := p.LLM.JSON(ctx, llm.Request{Model: p.VisionModel, System: pickerSystem, User: b.String(), ImageURLs: urls, MaxTokens: 2000}, &out)
+	u, err := p.LLM.JSON(ctx, llm.Request{Model: p.VisionModel, System: pickerSystem, User: b.String(), ImageURLs: urls, MaxTokens: 2000, Operation: "vision"}, &out)
 	if err != nil {
 		return 0, u, err
 	}

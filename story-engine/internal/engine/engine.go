@@ -39,30 +39,50 @@ const (
 	StatusFailed    = "failed"
 )
 
-// Flow is one niche: where topics come from and where the videos go.
+// Flow is one niche: where topics come from and where the videos go. Flows are edited in the panel
+// and stored next to the stories (flows/<id>.json).
 type Flow struct {
 	ID       string   `json:"id"`
 	Name     string   `json:"name"`
 	Language string   `json:"language"` // wiki and voice language, "ru"
 	Category string   `json:"category,omitempty"`
 	Topics   []string `json:"topics,omitempty"` // explicit article titles, used before the category
-	Voice    string   `json:"voice,omitempty"`
-	Rate     string   `json:"rate,omitempty"`
-	Extra    string   `json:"extra,omitempty"` // niche instructions for the writer
-	Accounts []string `json:"accounts,omitempty"`
+	// Theme is a free-form brief ("крупные сражения XX века"): when the topics and the category are
+	// used up, the LLM proposes Wikipedia articles on it and the engine keeps the ones that exist.
+	Theme string `json:"theme,omitempty"`
+	Voice string `json:"voice,omitempty"`
+	Rate  string `json:"rate,omitempty"`
+	Extra string `json:"extra,omitempty"` // niche instructions for the writer
+	// AccountIDs are terex accounts (any platform) every finished video of the flow is published to.
+	// Empty = videos stay in storage until someone publishes them from the panel.
+	AccountIDs []int64 `json:"account_ids,omitempty"`
 	// DailyLimit is how many stories the flow starts per UTC day. Enabled=false never starts any
 	// on its own (stories can still be requested through the API).
-	DailyLimit  int    `json:"daily_limit"`
+	DailyLimit int `json:"daily_limit"`
+	// ApproveMode: by_approve = the clip waits for approval in Clips; auto_approve = it is scheduled at once.
 	ApproveMode string `json:"approve_mode,omitempty"`
 	Enabled     bool   `json:"enabled"`
 	// PublishDelayHours spaces publications: story n of a day goes out n*delay hours after creation.
-	PublishDelayHours int `json:"publish_delay_hours,omitempty"`
+	PublishDelayHours int        `json:"publish_delay_hours,omitempty"`
+	Updated           *time.Time `json:"updated,omitempty"`
+}
+
+// Publication is one hand-off of the story's video to terex (a job with its own clip and targets).
+type Publication struct {
+	JobID       string     `json:"terex_job_id"`
+	AccountIDs  []int64    `json:"account_ids"`
+	ApproveMode string     `json:"approve_mode"`
+	StartAt     *time.Time `json:"start_at,omitempty"` // nil = right after approval
+	By          string     `json:"by"`                 // flow | panel
+	At          time.Time  `json:"at"`
 }
 
 type Story struct {
-	ID        string            `json:"id"`
-	FlowID    string            `json:"flow_id"`
-	Topic     string            `json:"topic"`
+	ID     string `json:"id"`
+	FlowID string `json:"flow_id"`
+	Topic  string `json:"topic"`
+	// Query is what was asked when it is not the article title (a free-form request resolved by search).
+	Query     string            `json:"query,omitempty"`
 	Lang      string            `json:"lang"`
 	Status    string            `json:"status"`
 	Stage     string            `json:"stage,omitempty"`
@@ -76,7 +96,8 @@ type Story struct {
 	VideoKey  string            `json:"video_key,omitempty"`
 	CreditKey string            `json:"credits_key,omitempty"`
 	Seconds   float64           `json:"seconds,omitempty"`
-	JobID     string            `json:"terex_job_id,omitempty"`
+	JobID     string            `json:"terex_job_id,omitempty"` // the latest publication's job
+	Published []Publication     `json:"publications,omitempty"`
 	Attempts  int               `json:"attempts"`
 	PublishAt *time.Time        `json:"publish_at,omitempty"`
 	Created   time.Time         `json:"created"`
@@ -84,15 +105,19 @@ type Story struct {
 	Extra     map[string]string `json:"extra,omitempty"`
 }
 
+// Models pin OpenRouter models per stage. Empty Writer/Checker = the "stories" scope of the AI tab.
 type Models struct {
-	Writer  string
-	Checker string // empty = only the deterministic quote check
-	Vision  string // empty = no vision check
+	Writer    string
+	Checker   string
+	FactCheck bool   // false = only the deterministic quote check
+	Vision    string // empty = no vision check
 }
 
 type Wikipedia interface {
 	Fetch(ctx context.Context, title string) (wiki.Article, error)
 	CategoryMembers(ctx context.Context, category string, limit int) ([]string, error)
+	Search(ctx context.Context, query string, limit int) ([]string, error)
+	Resolve(ctx context.Context, titles []string) ([]string, error)
 }
 
 type Renderer interface {
@@ -104,13 +129,14 @@ type Submitter interface {
 }
 
 type Engine struct {
-	Store   store.Store
-	LLM     *llm.Client
-	Wiki    func(lang string) Wikipedia
-	Picker  *pipeline.Picker
-	Render  Renderer
-	Terex   Submitter // nil = stop at "rendered"
-	Models  Models
+	Store  store.Store
+	LLM    *llm.Client
+	Wiki   func(lang string) Wikipedia
+	Picker *pipeline.Picker
+	Render Renderer
+	Terex  Submitter // nil = stop at "rendered"
+	Models Models
+	// Flows are the seed; after LoadFlows the stored flows replace them. Read through Flow/ListFlows.
 	Flows   []Flow
 	WorkDir string
 	// KeepOutput, when set, is a directory the finished video and credits are copied to.
@@ -120,6 +146,7 @@ type Engine struct {
 	mu      sync.Mutex
 	stories map[string]*Story
 	busy    sync.Mutex // one story at a time: the node has little RAM
+	pub     sync.Mutex // one publication at a time: two clicks must not create two jobs
 }
 
 // New prepares an Engine built as a struct literal.
@@ -199,6 +226,8 @@ func (e *Engine) List() []Story {
 }
 
 func (e *Engine) Flow(id string) (Flow, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	for _, f := range e.Flows {
 		if f.ID == id {
 			return f, true
@@ -279,6 +308,9 @@ func (e *Engine) pickTopic(ctx context.Context, f Flow) (string, error) {
 			}
 		}
 	}
+	if len(pool) == 0 && strings.TrimSpace(f.Theme) != "" {
+		return e.themeTopic(ctx, f, used)
+	}
 	if len(pool) == 0 {
 		return "", fmt.Errorf("flow %q has no unused topics", f.ID)
 	}
@@ -291,7 +323,7 @@ func (e *Engine) pickTopic(ctx context.Context, f Flow) (string, error) {
 
 // Tick starts stories for enabled flows that are below their daily limit.
 func (e *Engine) Tick(ctx context.Context) {
-	for _, f := range e.Flows {
+	for _, f := range e.ListFlows() {
 		if !f.Enabled || f.DailyLimit <= 0 {
 			continue
 		}
@@ -386,7 +418,7 @@ func (e *Engine) run(ctx context.Context, s *Story) error {
 	w := e.Wiki(f.Language)
 
 	e.stage(ctx, s, "article")
-	art, err := w.Fetch(ctx, s.Topic)
+	art, err := e.article(ctx, w, s)
 	if err != nil {
 		return err
 	}
@@ -446,23 +478,38 @@ func (e *Engine) run(ctx context.Context, s *Story) error {
 
 	}
 
-	if e.Terex != nil && len(f.Accounts) > 0 {
+	// A flow with accounts publishes on its own, once: a retry after a later failure does not repeat it.
+	if e.Terex != nil && len(f.AccountIDs) > 0 && !s.publishedBy("flow") {
 		e.stage(ctx, s, "submit")
-		url, err := e.Store.PresignGet(ctx, s.VideoKey, 7*24*time.Hour)
-		if err != nil {
+		if err := e.submit(ctx, s, PublishRequest{AccountIDs: f.AccountIDs, ApproveMode: f.ApproveMode, StartAt: s.PublishAt}, "flow"); err != nil {
 			return err
 		}
-		job, err := e.Terex.CreateJob(ctx, terex.Submission{
-			VideoURL: url, Accounts: f.Accounts, ApproveMode: f.ApproveMode, PublishAt: s.PublishAt,
-			DurationLimit: int(s.Seconds) + 120,
-		})
-		if err != nil {
-			return err
-		}
-		s.JobID, s.Status = job, StatusSubmitted
 	}
 	s.Stage = "done"
 	return e.save(ctx, s)
+}
+
+// article fetches the story's article. A topic that is not an article title (a free-form request,
+// a disambiguation page) is resolved through Wikipedia search, and the story takes the found title.
+func (e *Engine) article(ctx context.Context, w Wikipedia, s *Story) (wiki.Article, error) {
+	art, err := w.Fetch(ctx, s.Topic)
+	if err == nil || !errors.Is(err, wiki.ErrNotFound) {
+		return art, err
+	}
+	hits, serr := w.Search(ctx, s.Topic, 5)
+	if serr != nil {
+		return art, fmt.Errorf("%w (search: %v)", err, serr)
+	}
+	for _, t := range hits {
+		if a, ferr := w.Fetch(ctx, t); ferr == nil {
+			if s.Query == "" {
+				s.Query = s.Topic
+			}
+			s.Topic = a.Title
+			return a, nil
+		}
+	}
+	return art, skip("в Википедии нет статьи по запросу «%s»", s.Topic)
 }
 
 func (e *Engine) writeScript(ctx context.Context, s *Story, f Flow, art wiki.Article) error {
@@ -487,7 +534,7 @@ func (e *Engine) writeScript(ctx context.Context, s *Story, f Flow, art wiki.Art
 			}
 		}
 		e.stage(ctx, s, "fact-check")
-		res, u, err := pipeline.Check(ctx, e.LLM, e.Models.Checker, art, draft)
+		res, u, err := pipeline.Check(ctx, e.LLM, e.Models.Checker, e.Models.FactCheck, art, draft)
 		e.spend(s, u)
 		if err != nil {
 			return err
