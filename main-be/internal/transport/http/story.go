@@ -17,7 +17,7 @@ type StoryProxy struct {
 	Client     *http.Client
 }
 
-var storyPath = regexp.MustCompile(`^(flows|stories(/[A-Za-z0-9-]{1,96}(/(retry|video))?)?)$`)
+var storyPath = regexp.MustCompile(`^(flows(/[a-z0-9-]{1,40})?|stories(/[A-Za-z0-9-]{1,96}(/(retry|video|publish))?)?)$`)
 
 func (p *StoryProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p == nil || p.URL == "" {
@@ -29,7 +29,7 @@ func (p *StoryProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost && r.Method != http.MethodPut && r.Method != http.MethodDelete {
 		writeJSON(w, 405, map[string]string{"detail": "method not allowed"})
 		return
 	}

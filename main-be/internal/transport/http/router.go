@@ -23,6 +23,7 @@ import (
 	watermarkservice "terex/main-be/internal/service/watermark"
 	"terex/main-be/internal/service/workflow"
 	"terex/main-be/internal/service/ytflow"
+	"terex/proto/llmctl"
 )
 
 type API struct {
@@ -64,8 +65,10 @@ func (a *API) Router() http.Handler {
 		r.Handle("/news/*", a.News)
 		r.Handle("/story/*", a.Story)
 		if a.LLM != nil {
-			r.Get("/llm", a.llmOverview)
-			r.Put("/llm/settings", a.saveLLMSettings)
+			r.Get("/llm", a.llmOverview(llmctl.ScopeClips))
+			r.Put("/llm/settings", a.saveLLMSettings(llmctl.ScopeClips))
+			r.Get("/llm/stories", a.llmOverview(llmctl.ScopeStories))
+			r.Put("/llm/stories/settings", a.saveLLMSettings(llmctl.ScopeStories))
 			r.Get("/llm/usage", a.llmUsage)
 			r.Get("/llm/models", a.llmModels)
 		}

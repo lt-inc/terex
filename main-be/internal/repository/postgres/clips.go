@@ -26,8 +26,20 @@ func (s *Store) SaveClips(ctx context.Context, jobID string, clips []domain.Clip
 		return err
 	}
 	defer tx.Rollback(ctx)
+	// Metadata the job brought (story-engine) wins over the pipeline's title and hashtags.
+	var metaTitle string
+	var metaTags []string
+	if err = tx.QueryRow(ctx, `SELECT meta_title, meta_hashtags FROM jobs WHERE job_id=$1`, jobID).Scan(&metaTitle, &metaTags); err != nil && err != pgx.ErrNoRows {
+		return err
+	}
 	for _, c := range clips {
-		hashtags := c.Hashtags
+		title, hashtags := c.Title, c.Hashtags
+		if metaTitle != "" {
+			title = metaTitle
+		}
+		if len(metaTags) > 0 {
+			hashtags = metaTags
+		}
 		if hashtags == nil {
 			// nil биндится pgx как SQL NULL (а не пустой массив из DEFAULT),
 			// что нарушает NOT NULL — gpu-be/LLM может вернуть клип без хэштегов.
@@ -35,7 +47,7 @@ func (s *Store) SaveClips(ctx context.Context, jobID string, clips []domain.Clip
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO clips(clip_id, job_id, banner_object, bucket, object, idx, start_sec, end_sec, title, hashtags)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (clip_id) DO NOTHING`,
-			c.ClipID, jobID, c.BannerObject, c.Bucket, c.Object, c.Idx, c.StartSec, c.EndSec, c.Title, hashtags); err != nil {
+			c.ClipID, jobID, c.BannerObject, c.Bucket, c.Object, c.Idx, c.StartSec, c.EndSec, title, hashtags); err != nil {
 			return err
 		}
 	}

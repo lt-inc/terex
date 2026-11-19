@@ -7,28 +7,34 @@ import (
 	"terex/proto/llmctl"
 )
 
-func (a *API) llmOverview(w http.ResponseWriter, r *http.Request) {
-	out, err := a.LLM.Overview(r.Context())
-	if err != nil {
-		fail(w, err)
-		return
+// llmScope serves a scope stored in main-be: clips (gpu-be) at /llm, stories (story-engine) at /llm/stories.
+func (a *API) llmOverview(scope string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		out, err := a.LLM.Overview(r.Context(), scope)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
 	}
-	writeJSON(w, 200, out)
 }
 
-func (a *API) saveLLMSettings(w http.ResponseWriter, r *http.Request) {
-	var in llmctl.Settings
-	if !decode(w, r, &in) {
-		return
+func (a *API) saveLLMSettings(scope string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in llmctl.Settings
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := a.LLM.Save(r.Context(), scope, in)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
 	}
-	out, err := a.LLM.Save(r.Context(), in)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	writeJSON(w, 200, out)
 }
 
+// llmUsage reports every service that writes llm_usage in main-be (gpu-be and story-engine).
 func (a *API) llmUsage(w http.ResponseWriter, r *http.Request) {
 	days, err := strconv.Atoi(r.URL.Query().Get("days"))
 	if err != nil {

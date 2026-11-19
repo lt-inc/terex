@@ -89,3 +89,28 @@ func TestCreateRejectsABrokenWatermarkBeforeStoring(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateCarriesPublicationMetadata(t *testing.T) {
+	repo := &recordingJobs{}
+	s := &Service{Jobs: repo, Broker: nopBroker{}}
+	card := domain.VideoCard{YoutubeURL: "http://minio/story/v.mp4", SliceMode: "whole", Title: " Битва за Москву ",
+		Description: "Изображения: …", Hashtags: []string{"#история", " ", "СССР"}}
+	if _, err := s.Create(context.Background(), card, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := domain.JobMetadata{Title: "Битва за Москву", Description: "Изображения: …", Hashtags: []string{"история", "СССР"}}
+	if got := repo.created[0]; !reflect.DeepEqual(got.Meta, want) || got.SliceMode != "whole" {
+		t.Fatalf("stored %+v", got)
+	}
+	for _, bad := range []domain.VideoCard{
+		{YoutubeURL: "u", Title: string(make([]rune, 101))},
+		{YoutubeURL: "u", Description: "a <b>"},
+	} {
+		if _, err := s.Create(context.Background(), bad, nil); !errors.Is(err, domain.ErrInvalid) {
+			t.Fatalf("%+v must be refused: %v", bad, err)
+		}
+	}
+	if len(repo.created) != 1 {
+		t.Fatal("refused cards must not be stored")
+	}
+}

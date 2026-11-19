@@ -18,6 +18,7 @@ import (
 	"terex/main-be/internal/repository/collector"
 	"terex/main-be/internal/repository/gpuclient"
 	"terex/main-be/internal/repository/postgres"
+	"terex/main-be/internal/repository/storyengine"
 	"terex/main-be/internal/repository/youtube"
 	"terex/main-be/internal/service/assets"
 	"terex/main-be/internal/service/jobs"
@@ -106,6 +107,9 @@ func run() error {
 		Cfg: ytflow.Config{QuotaDaily: cfg.YTQuotaDaily, ReservePublish: cfg.YTQuotaReservePublish, ReserveStats: cfg.YTQuotaReserveStats, RSSEvery: cfg.YTRSSInterval}}
 	pubMgr.Titles = ytFlows
 	llmSvc := &llmservice.Service{Repo: store, Gateway: gpu.LLMGateway()}
+	if cfg.StoryEngineURL != "" {
+		llmSvc.Stories = storyengine.New(cfg.StoryEngineURL, cfg.StoryEngineToken)
+	}
 
 	twitchSvc := &twitchservice.Service{Repo: store, Gateway: gpu.IngestGateway(), Gpu: gpu}
 	monitorSvc := &twitchmonitor.Service{Repo: store, Flows: store, Diagnostics: twitchSvc, Collector: collector.NewMonitoring(cfg.CollectorURL, cfg.CollectorToken), AppURL: cfg.AppPublicURL, FlowsPerTick: cfg.TwitchMonitorFlowsPerTick}
