@@ -213,3 +213,32 @@ func TestCleaners(t *testing.T) {
 		t.Errorf("hashtags: %q", got)
 	}
 }
+
+func TestAdminComment(t *testing.T) {
+	if wantComment(0, 0) || !wantComment(10, 0.099) || wantComment(10, 0.1) || !wantComment(100, 0.999) {
+		t.Error("wantComment must ask for about rate % of drafts and never at rate 0")
+	}
+	if got := commentLine("  «**Ну наконец-то**,\nдождались!» ", "ru", true); got != "💬 **От админа:** __Ну наконец-то, дождались!__" {
+		t.Errorf("ru line: %q", got)
+	}
+	if got := commentLine("Finally.", "en", false); got != "**Admin:** __Finally.__" {
+		t.Errorf("en line: %q", got)
+	}
+	if commentLine(" \"\" ", "ru", true) != "" {
+		t.Error("an empty remark must add nothing")
+	}
+	if n := len([]rune(commentLine(strings.Repeat("я", 500), "ru", false))); n > commentMaxRunes+20 {
+		t.Errorf("remark must be capped, got %d runes", n)
+	}
+
+	f := domain.Flow{Topic: "игры", Language: "ru", MaxChars: 900, CommentRate: 10, CommentPrompt: "Голос: геймер со стажем."}
+	arts := []domain.Article{{Title: "t", Text: "x"}}
+	asked := buildPrompt(f, arts, true)[0].Content
+	if !strings.Contains(asked, "Admin comment") || !strings.Contains(asked, "геймер со стажем") || strings.Contains(asked, `Leave "comment" empty`) {
+		t.Errorf("asked prompt lacks the comment section:\n%s", asked)
+	}
+	plain := buildPrompt(f, arts, false)[0].Content
+	if strings.Contains(plain, "Admin comment") || strings.Contains(plain, "геймер со стажем") || !strings.Contains(plain, `Leave "comment" empty`) {
+		t.Errorf("a draft that was not picked must not get the comment section:\n%s", plain)
+	}
+}

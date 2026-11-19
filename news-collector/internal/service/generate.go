@@ -135,6 +135,34 @@ type draft struct {
 	Text       string   `json:"text"`
 	Hashtags   []string `json:"hashtags"`
 	ImageQuery string   `json:"image_query"`
+	Comment    string   `json:"comment"`
+}
+
+// wantComment decides whether this draft may end with an admin remark: about rate % of drafts are asked,
+// and the model may still decline when nothing fits. A roll keeps the remarks rare and spread out, which
+// a prompt alone cannot do: every request is written without knowledge of the channel's previous posts.
+func wantComment(rate int, roll float64) bool {
+	return rate > 0 && roll*100 < float64(rate)
+}
+
+const commentMaxRunes = 200
+
+// commentLine renders the admin remark as the post's last paragraph: "💬 **От админа:** __remark__".
+// It returns "" when the model left the remark out.
+func commentLine(comment, lang string, emoji bool) string {
+	c := truncateRunes(strings.Trim(cleanTitle(comment), " \"«»“”"), commentMaxRunes)
+	if c == "" {
+		return ""
+	}
+	label := "От админа:"
+	if lang == "en" {
+		label = "Admin:"
+	}
+	line := "**" + label + "** __" + c + "__"
+	if emoji {
+		line = "💬 " + line
+	}
+	return line
 }
 
 func (s *Service) draft(ctx context.Context, f domain.Flow, c domain.Cluster) (*domain.Post, error) {
@@ -145,8 +173,9 @@ func (s *Service) draft(ctx context.Context, f domain.Flow, c domain.Cluster) (*
 	if len(arts) == 0 {
 		return nil, errNothing
 	}
+	withComment := wantComment(f.CommentRate, s.roll())
 	var out draft
-	if err = s.llm.JSON(ctx, f.Model, buildPrompt(f, arts), &out); err != nil {
+	if err = s.llm.JSON(ctx, f.Model, buildPrompt(f, arts, withComment), &out); err != nil {
 		return nil, err
 	}
 	out.Title = cleanTitle(out.Title)
@@ -156,7 +185,15 @@ func (s *Service) draft(ctx context.Context, f domain.Flow, c domain.Cluster) (*
 		return nil, errNothing
 	}
 	out.Title = truncateRunes(out.Title, 120)
-	out.Text = trimToLimit(out.Text, f.MaxChars)
+	comment := ""
+	if withComment {
+		comment = commentLine(out.Comment, f.Language, f.UseEmoji)
+	}
+	if comment == "" {
+		out.Text = trimToLimit(out.Text, f.MaxChars)
+	} else { // the remark shares the post's length budget, so a picture still fits in one caption
+		out.Text = trimToLimit(out.Text, max(f.MaxChars-len([]rune(comment))-2, 200)) + "\n\n" + comment
+	}
 
 	post := domain.Post{FlowID: f.ID, ClusterID: &c.ID, Title: out.Title, Text: out.Text, Links: []domain.Link{}, Status: domain.PostPending, Score: score(c, s.now())}
 	if f.UseEmoji {
@@ -196,7 +233,8 @@ func (s *Service) draft(ctx context.Context, f domain.Flow, c domain.Cluster) (*
 	}
 	_ = s.store.SetFlowResult(ctx, f.ID, true, "")
 	metrics.PostsDrafted.WithLabelValues(flowLabel(f.ID), f.ApproveMode).Inc()
-	s.log.Info("post drafted", "flow", f.ID, "post", id, "cluster", c.ID, "status", post.Status, "image", post.ImageSource)
+	s.log.Info("post drafted", "flow", f.ID, "post", id, "cluster", c.ID, "status", post.Status, "image", post.ImageSource,
+		"comment_asked", withComment, "comment", comment != "")
 	created, err := s.store.Post(ctx, id)
 	return &created, err
 }
@@ -263,7 +301,7 @@ func (s *Service) checkImage(ctx context.Context, url string) error {
 	return s.checker.Check(cctx, url)
 }
 
-func buildPrompt(f domain.Flow, arts []domain.Article) []llm.Message {
+func buildPrompt(f domain.Flow, arts []domain.Article, withComment bool) []llm.Message {
 	language := "Russian"
 	if f.Language == "en" {
 		language = "English"
@@ -303,10 +341,24 @@ func buildPrompt(f domain.Flow, arts []domain.Article) []llm.Message {
 	} else {
 		sys.WriteString("- Leave \"image_query\" empty.\n")
 	}
+	if !withComment {
+		sys.WriteString("- Leave \"comment\" empty.\n")
+	}
 	if strings.TrimSpace(f.StylePrompt) != "" {
 		fmt.Fprintf(&sys, "\nChannel style notes from the owner (follow them unless they conflict with the rules above):\n%s\n", strings.TrimSpace(f.StylePrompt))
 	}
-	sys.WriteString("\nAnswer with JSON only: {\"skip\": false, \"emoji\": \"...\", \"title\": \"...\", \"text\": \"...\", \"hashtags\": [\"...\"], \"image_query\": \"...\"}")
+	if withComment {
+		sys.WriteString("\nAdmin comment (asked for this post only; most posts of the channel have none):\n")
+		fmt.Fprintf(&sys, "- In \"comment\" you MAY add one short remark from the channel admin, as if they added it by hand: one sentence, up to %d characters, in %s. Do not put it into \"text\": it is appended automatically.\n", commentMaxRunes-40, language)
+		sys.WriteString("- It reacts to this exact story: a witty observation, light irony or a brief personal opinion. It may be informal; the post itself stays neutral.\n")
+		sys.WriteString("- It must not add facts, numbers, names or claims that are not in the sources, and must not repeat the headline or the lead.\n")
+		sys.WriteString("- Never joke about deaths, disasters, illness, violence or their victims. No insults, no politics.\n")
+		sys.WriteString("- If nothing genuinely fitting and fresh comes to mind, leave \"comment\" empty: no remark is better than a forced or generic one.\n")
+		if note := strings.TrimSpace(f.CommentPrompt); note != "" {
+			fmt.Fprintf(&sys, "- The admin's voice, from the owner:\n%s\n", note)
+		}
+	}
+	sys.WriteString("\nAnswer with JSON only: {\"skip\": false, \"emoji\": \"...\", \"title\": \"...\", \"text\": \"...\", \"hashtags\": [\"...\"], \"image_query\": \"...\", \"comment\": \"\"}")
 
 	var user strings.Builder
 	budget := 9000

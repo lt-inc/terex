@@ -24,6 +24,8 @@ export const DEFAULT_NEWS_FLOW: Omit<NewsFlow, "id"> = {
   use_emoji: true,
   use_hashtags: true,
   footer: "",
+  comment_rate: 0,
+  comment_prompt: "",
   source_ids: [],
   site_enabled: false,
   site_section: "",
@@ -70,6 +72,8 @@ export function validateNewsFlow(flow: Omit<NewsFlow, "id"> | NewsFlow): string 
   if (!whole(flow.max_pending, 1, 50)) return "Лимит черновиков на ревью: 1–50.";
   if (!whole(flow.max_chars, 200, 3500)) return "Длина поста: 200–3500 символов.";
   if (flow.footer.length > 300) return "Подпись внизу: не длиннее 300 символов.";
+  if (!whole(flow.comment_rate, 0, 100)) return "Комментарий админа: доля постов от 0 до 100 %.";
+  if (flow.comment_prompt.trim().length > 1000) return "Голос админа: не длиннее 1000 символов.";
   if (/\s/.test(flow.model.trim())) return "Идентификатор модели не должен содержать пробелов.";
   const section = flow.site_section.trim().toLowerCase();
   if (section && !SITE_SECTION_RE.test(section)) return "Раздел сайта: 1–40 символов, латиница a–z, цифры и дефисы.";

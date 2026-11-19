@@ -97,7 +97,10 @@ type Flow struct {
 	UseEmoji       bool    `json:"use_emoji"`
 	UseHashtags    bool    `json:"use_hashtags"`
 	Footer         string  `json:"footer"`
-	SourceIDs      []int64 `json:"source_ids"`
+	// Admin remark: the share of drafts (0-100 %) that may end with a short personal comment, and its voice.
+	CommentRate   int     `json:"comment_rate"`
+	CommentPrompt string  `json:"comment_prompt"`
+	SourceIDs     []int64 `json:"source_ids"`
 	// Public site: long-form articles from the same stories, reviewed separately from posts.
 	SiteEnabled      bool       `json:"site_enabled"`
 	SiteSection      string     `json:"site_section"`       // URL slug, e.g. "tech"

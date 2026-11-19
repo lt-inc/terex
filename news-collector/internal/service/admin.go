@@ -312,6 +312,7 @@ func validateFlow(f *domain.Flow) error {
 	f.StylePrompt = strings.TrimSpace(f.StylePrompt)
 	f.Model = strings.TrimSpace(f.Model)
 	f.Footer = strings.TrimSpace(f.Footer)
+	f.CommentPrompt = strings.TrimSpace(f.CommentPrompt)
 	f.SiteSection = strings.ToLower(strings.TrimSpace(f.SiteSection))
 	f.SiteSectionTitle = strings.TrimSpace(f.SiteSectionTitle)
 	f.SiteTelegramURL = strings.TrimSpace(f.SiteTelegramURL)
@@ -350,6 +351,10 @@ func validateFlow(f *domain.Flow) error {
 		return invalid("image mode must be none, article, web or auto")
 	case len([]rune(f.Footer)) > 300:
 		return invalid("footer is too long (300 characters max)")
+	case f.CommentRate < 0 || f.CommentRate > 100:
+		return invalid("admin comment share must be 0-100 %%")
+	case len([]rune(f.CommentPrompt)) > 1000:
+		return invalid("admin comment notes are too long (1000 characters max)")
 	case f.SiteSection != "" && !sectionSlug.MatchString(f.SiteSection):
 		return invalid("site section must be 1-40 characters: a-z, 0-9 and dashes")
 	case len([]rune(f.SiteSectionTitle)) > 80:

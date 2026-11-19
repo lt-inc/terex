@@ -198,7 +198,18 @@ export default function FlowEditor({ initial, onSave, saving }: { initial?: News
             <textarea className={input} rows={3} value={flow.style_prompt} onChange={(e) => set("style_prompt", e.target.value)} maxLength={2000}
               placeholder="Коротко и по делу, без восклицательных знаков. Цифры выделять. В конце — одна фраза «что это значит»." />
           </label>
+          <label className="text-xs text-slate-400">Комментарий админа, % постов
+            <input className={input} type="number" min={0} max={100} value={flow.comment_rate} onChange={num("comment_rate")} />
+          </label>
+          <label className="text-xs text-slate-400 sm:col-span-2">Голос админа (необязательно)
+            <textarea className={input} rows={2} value={flow.comment_prompt} onChange={(e) => set("comment_prompt", e.target.value)} maxLength={1000}
+              placeholder="Ироничный геймер со стажем: подкалывает Rockstar, но любит серию. Без мата." />
+          </label>
         </div>
+        <p className="mt-2 text-xs text-slate-400">
+          Примерно в указанной доле постов модели разрешено добавить в конце одну короткую реплику «💬 От админа: …» — шутку или мнение по теме.
+          Если ничего уместного не придумалось, пост выйдет без неё. 0 — никогда; для живого канала обычно хватает 5–15 %.
+        </p>
         <div className="mt-3 max-w-sm"><Toggle label="Добавлять ссылки на источники" checked={flow.include_link} onChange={(v) => set("include_link", v)} /></div>
       </section>
 
