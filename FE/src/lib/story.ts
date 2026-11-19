@@ -1,9 +1,36 @@
 import { request } from "./api";
-import type { Story, StoryFlow, StoryStatus } from "@/types/story";
+import type { Story, StoryFlow, StoryPublishRequest, StoryStatus } from "@/types/story";
 
 const base = "/story";
 
+function json(method: string, data: unknown): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
+}
+
 export const fetchStoryFlows = (signal?: AbortSignal) => request<StoryFlow[]>(`${base}/flows`, { signal });
+// A flow without an id is created; the engine assigns the id.
+export const saveStoryFlow = (flow: StoryFlow) =>
+  flow.id
+    ? request<StoryFlow>(`${base}/flows/${encodeURIComponent(flow.id)}`, json("PUT", flow))
+    : request<StoryFlow>(`${base}/flows`, json("POST", flow));
+export const deleteStoryFlow = (id: string) => request<{ status: string }>(`${base}/flows/${encodeURIComponent(id)}`, { method: "DELETE" });
+export const publishStory = (id: string, req: StoryPublishRequest) =>
+  request<Story>(`${base}/stories/${encodeURIComponent(id)}/publish`, json("POST", req));
+
+// Silero speakers served by terex-tts.
+export const VOICES: { id: string; label: string }[] = [
+  { id: "eugene", label: "Евгений (м)" },
+  { id: "aidar", label: "Айдар (м)" },
+  { id: "xenia", label: "Ксения (ж)" },
+  { id: "baya", label: "Бая (ж)" },
+  { id: "kseniya", label: "Ксения 2 (ж)" },
+];
+
+export const APPROVE_LABEL = { by_approve: "после одобрения в Clips", auto_approve: "сразу, без одобрения" } as const;
+
+export function emptyFlow(): StoryFlow {
+  return { id: "", name: "", language: "ru", theme: "", category: "", topics: [], voice: "eugene", extra: "", account_ids: [], daily_limit: 1, approve_mode: "by_approve", enabled: false, publish_delay_hours: 0 };
+}
 export const fetchStories = (signal?: AbortSignal) => request<Story[]>(`${base}/stories`, { signal });
 export const fetchStory = (id: string, signal?: AbortSignal) => request<Story>(`${base}/stories/${encodeURIComponent(id)}`, { signal });
 export const createStory = (flowID: string, topic: string) =>

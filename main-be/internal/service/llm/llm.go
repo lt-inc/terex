@@ -1,5 +1,6 @@
-// Package llm is the control plane of the runtime LLM switch for clips (gpu-be): the provider/model the
-// panel chose, the usage gpu-be reports and the OpenRouter model list for the panel's suggestions.
+// Package llm is the control plane of the runtime LLM switch for clips (gpu-be) and stories
+// (story-engine): the provider/model the panel chose, the usage both services report and the
+// OpenRouter model list for the panel's suggestions.
 package llm
 
 import (
@@ -35,7 +36,8 @@ type Repo interface {
 
 type Service struct {
 	Repo    Repo
-	Gateway workflow.LLMGateway // gpu-be: keys, env defaults, OpenRouter key spend
+	Gateway workflow.LLMGateway // gpu-be: keys, env defaults, OpenRouter key spend (scope clips)
+	Stories StatusSource        // story-engine: the same for scope stories; nil = not deployed
 	HTTP    *http.Client
 	// ModelsURL is OpenRouter's public model list (no key needed).
 	ModelsURL string
@@ -45,7 +47,7 @@ type Service struct {
 	modelsAt time.Time
 }
 
-// ---- gRPC (gpu-be) ----
+// ---- gRPC (gpu-be, story-engine) ----
 
 func (s *Service) LLMSettings(ctx context.Context, q *workflow.LLMSettingsRequest) (*workflow.LLMSettingsResponse, error) {
 	v, err := s.Repo.LLMSettings(ctx, q.Scope)
@@ -87,19 +89,47 @@ func clip(v string) string {
 
 // ---- panel ----
 
-// Overview is the clips scope as the panel shows it. gpu-be being down is not an error: the stored choice
-// is still shown and can be changed.
-func (s *Service) Overview(ctx context.Context) (*llmctl.Overview, error) {
-	v, err := s.Repo.LLMSettings(ctx, llmctl.ScopeClips)
+// StatusSource tells which keys and env defaults the service that runs a scope has.
+type StatusSource interface {
+	LLMStatus(ctx context.Context) (*llmctl.Status, error)
+}
+
+// owners name the service that runs each scope stored in main-be (for errors shown in the panel).
+var owners = map[string]string{llmctl.ScopeClips: "gpu-be", llmctl.ScopeStories: "story-engine"}
+
+func (s *Service) status(ctx context.Context, scope string) (*llmctl.Status, error) {
+	if scope == llmctl.ScopeStories {
+		if s.Stories == nil {
+			return nil, errors.New("story engine is not configured")
+		}
+		return s.Stories.LLMStatus(ctx)
+	}
+	return s.Gateway.LLMStatus(ctx, &workflow.LLMStatusRequest{})
+}
+
+func checkScope(scope string) error {
+	if _, ok := owners[scope]; !ok {
+		return fmt.Errorf("%w: unknown llm scope %q", domain.ErrNotFound, scope)
+	}
+	return nil
+}
+
+// Overview is a scope as the panel shows it. The owning service being down is not an error: the stored
+// choice is still shown and can be changed.
+func (s *Service) Overview(ctx context.Context, scope string) (*llmctl.Overview, error) {
+	if err := checkScope(scope); err != nil {
+		return nil, err
+	}
+	v, err := s.Repo.LLMSettings(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	out := &llmctl.Overview{Scope: llmctl.ScopeClips, Settings: v}
+	out := &llmctl.Overview{Scope: scope, Settings: v}
 	sctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	st, err := s.Gateway.LLMStatus(sctx, &workflow.LLMStatusRequest{})
+	st, err := s.status(sctx, scope)
 	if err != nil {
-		out.Error = "gpu-be is unavailable: provider keys and defaults are unknown"
+		out.Error = owners[scope] + " is unavailable: provider keys and defaults are unknown"
 	} else {
 		out.Status = st
 	}
@@ -112,20 +142,23 @@ func (s *Service) Overview(ctx context.Context) (*llmctl.Overview, error) {
 	return out, nil
 }
 
-func (s *Service) Save(ctx context.Context, in llmctl.Settings) (*llmctl.Overview, error) {
+func (s *Service) Save(ctx context.Context, scope string, in llmctl.Settings) (*llmctl.Overview, error) {
+	if err := checkScope(scope); err != nil {
+		return nil, err
+	}
 	v, err := in.Normalize()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 	}
 	sctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
-	if st, err := s.Gateway.LLMStatus(sctx, &workflow.LLMStatusRequest{}); err == nil && !st.Providers[v.Provider] {
-		return nil, fmt.Errorf("%w: gpu-be has no API key for %s", domain.ErrInvalid, v.Provider)
+	if st, err := s.status(sctx, scope); err == nil && !st.Providers[v.Provider] {
+		return nil, fmt.Errorf("%w: %s has no API key for %s", domain.ErrInvalid, owners[scope], v.Provider)
 	}
-	if err := s.Repo.SaveLLMSettings(ctx, llmctl.ScopeClips, v); err != nil {
+	if err := s.Repo.SaveLLMSettings(ctx, scope, v); err != nil {
 		return nil, err
 	}
-	return s.Overview(ctx)
+	return s.Overview(ctx, scope)
 }
 
 func (s *Service) Usage(ctx context.Context, days int) (*llmctl.UsageReport, error) {

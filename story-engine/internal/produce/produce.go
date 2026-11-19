@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"terex/story-engine/internal/cache"
 	"terex/story-engine/internal/commons"
 	"terex/story-engine/internal/render"
 	"terex/story-engine/internal/script"
@@ -145,8 +146,22 @@ func skipped(title string, skip []string) bool {
 
 // Credits is the text for the video description: sources, picture authors and licenses, AI notice.
 func Credits(sc *script.Script, assets []Asset) string {
+	imgs := make([]commons.Image, len(assets))
+	for i, a := range assets {
+		imgs[i] = a.Image
+	}
+	s := sc.Title + "\n\n" + Description(sc, imgs)
+	if len(sc.Hashtags) > 0 {
+		s += "\n" + strings.Join(sc.Hashtags, " ") + "\n"
+	}
+	return s
+}
+
+// Description is the publication description: the summary, sources, picture authors and licenses
+// (CC BY / BY-SA require them next to the video) and the AI notice. No title, no hashtags: the
+// publication carries those in their own fields.
+func Description(sc *script.Script, imgs []commons.Image) string {
 	var b strings.Builder
-	b.WriteString(sc.Title + "\n\n")
 	if sc.Description != "" {
 		b.WriteString(sc.Description + "\n\n")
 	}
@@ -159,24 +174,45 @@ func Credits(sc *script.Script, assets []Asset) string {
 	}
 	b.WriteString("Изображения (Wikimedia Commons):\n")
 	seen := map[string]bool{}
-	for _, a := range assets {
-		if line := a.Image.Attribution(); !seen[line] {
+	for _, img := range imgs {
+		if line := img.Attribution(); !seen[line] {
 			seen[line] = true
 			b.WriteString("• " + line + "\n")
 		}
 	}
 	b.WriteString("\nОзвучка синтезирована (Silero TTS). Ролик создан с помощью ИИ.\n")
-	if len(sc.Hashtags) > 0 {
-		b.WriteString("\n" + strings.Join(sc.Hashtags, " ") + "\n")
-	}
 	return b.String()
 }
 
 // Renderer adapts Run to the engine: pictures are already chosen, so they are not searched again.
-type Renderer struct{ Cfg Config }
+type Renderer struct {
+	Cfg Config
+	// CacheMaxBytes bounds the picture and narration caches; <= 0 = unbounded (local runs).
+	CacheMaxBytes int64
+}
 
 func (r Renderer) Render(ctx context.Context, sc *script.Script, pics []commons.Image, out string) (Result, error) {
 	cfg := r.Cfg
 	cfg.Resolved = pics
+	defer r.Cleanup(ctx)
 	return Run(ctx, cfg, sc, out, "all")
+}
+
+// Cleanup drops the scratch of the last render (scenes, merges, narration track: hundreds of MB)
+// and trims the caches to the limit, least recently used first.
+func (r Renderer) Cleanup(ctx context.Context) {
+	if err := os.RemoveAll(filepath.Join(r.Cfg.Work, "render")); err != nil {
+		slog.WarnContext(ctx, "render scratch not removed", "err", err)
+	}
+	if r.CacheMaxBytes <= 0 {
+		return
+	}
+	kept, freed, err := cache.Prune(r.CacheMaxBytes, filepath.Join(r.Cfg.Work, "images"), filepath.Join(r.Cfg.Work, "audio"))
+	if err != nil {
+		slog.WarnContext(ctx, "cache prune failed", "err", err)
+		return
+	}
+	if freed > 0 {
+		slog.InfoContext(ctx, "cache pruned", "freed_mb", freed>>20, "kept_mb", kept>>20)
+	}
 }

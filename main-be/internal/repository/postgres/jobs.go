@@ -19,10 +19,12 @@ func (s *Store) CreateJob(ctx context.Context, j domain.NewJob) error {
 	defer tx.Rollback(ctx)
 
 	_, err = tx.Exec(ctx, `INSERT INTO jobs(job_id, channel_id, youtube_url, is_vertical, is_subtitles, slice_mode,
-		min_video_duration, background_id, is_circle, approve_mode, trace, source_kind, source_id, output_format, brand, watermark)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),COALESCE(NULLIF($12,''),'youtube'),$13,COALESCE(NULLIF($14,''),'legacy'),$15,$16)`,
+		min_video_duration, background_id, is_circle, approve_mode, trace, source_kind, source_id, output_format, brand, watermark,
+		meta_title, meta_description, meta_hashtags)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NULLIF($11,''),COALESCE(NULLIF($12,''),'youtube'),$13,COALESCE(NULLIF($14,''),'legacy'),$15,$16,$17,$18,$19)`,
 		j.JobID, j.ChannelID, j.YoutubeURL, j.IsVertical, j.IsSubtitles, j.SliceMode,
-		j.MinVideoDuration, j.BackgroundID, j.IsCircle, j.ApproveMode, j.Trace, j.SourceKind, j.SourceID, j.OutputFormat, brandJSON(j.Brand), watermarkJSON(j.Watermark))
+		j.MinVideoDuration, j.BackgroundID, j.IsCircle, j.ApproveMode, j.Trace, j.SourceKind, j.SourceID, j.OutputFormat, brandJSON(j.Brand), watermarkJSON(j.Watermark),
+		j.Meta.Title, j.Meta.Description, nonNilStrings(j.Meta.Hashtags))
 	if err != nil {
 		return err
 	}
@@ -319,4 +321,12 @@ func (s *Store) JobProcessMessage(ctx context.Context, id string) (msg.ProcessVi
 		}
 	}
 	return m, rows.Err()
+}
+
+// nonNilStrings binds an empty array instead of SQL NULL for NOT NULL text[] columns.
+func nonNilStrings(v []string) []string {
+	if v == nil {
+		return []string{}
+	}
+	return v
 }

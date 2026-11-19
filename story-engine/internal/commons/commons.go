@@ -18,6 +18,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"terex/story-engine/internal/cache"
 )
 
 const api = "https://commons.wikimedia.org/w/api.php"
@@ -314,6 +316,7 @@ func (c *Client) Download(ctx context.Context, img Image) (Image, error) {
 	}
 	path := filepath.Join(c.CacheDir, hex.EncodeToString(sum[:8])+ext)
 	if st, err := os.Stat(path); err == nil && st.Size() > 0 {
+		cache.Touch(path)
 		img.Path = path
 		return img, nil
 	}

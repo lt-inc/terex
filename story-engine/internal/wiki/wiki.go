@@ -5,6 +5,7 @@ package wiki
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,6 +28,9 @@ func New(lang string) *Client {
 	}
 	return &Client{Lang: lang, HTTP: &http.Client{Timeout: 45 * time.Second}, UserAgent: "terex-story-farm/0.1 (educational video project)"}
 }
+
+// ErrNotFound means the title is not an article: missing, or a disambiguation page.
+var ErrNotFound = errors.New("wikipedia: article not found")
 
 type Article struct {
 	Title   string
@@ -81,27 +85,31 @@ func (c *Client) Fetch(ctx context.Context, title string) (Article, error) {
 	var r struct {
 		Query struct {
 			Pages []struct {
-				Title   string `json:"title"`
-				Missing bool   `json:"missing"`
-				Extract string `json:"extract"`
-				FullURL string `json:"fullurl"`
-				Images  []struct {
+				Title     string            `json:"title"`
+				Missing   bool              `json:"missing"`
+				PageProps map[string]string `json:"pageprops"`
+				Extract   string            `json:"extract"`
+				FullURL   string            `json:"fullurl"`
+				Images    []struct {
 					Title string `json:"title"`
 				} `json:"images"`
 			} `json:"pages"`
 		} `json:"query"`
 	}
 	err := c.get(ctx, url.Values{
-		"action": {"query"}, "prop": {"extracts|info|images"}, "explaintext": {"1"}, "exsectionformat": {"plain"},
+		"action": {"query"}, "prop": {"extracts|info|images|pageprops"}, "ppprop": {"disambiguation"}, "explaintext": {"1"}, "exsectionformat": {"plain"},
 		"inprop": {"url"}, "imlimit": {"max"}, "titles": {title}, "redirects": {"1"},
 	}, &r)
 	if err != nil {
 		return Article{}, err
 	}
 	if len(r.Query.Pages) == 0 || r.Query.Pages[0].Missing || strings.TrimSpace(r.Query.Pages[0].Extract) == "" {
-		return Article{}, fmt.Errorf("wikipedia: article %q not found", title)
+		return Article{}, fmt.Errorf("%w: %q", ErrNotFound, title)
 	}
 	p := r.Query.Pages[0]
+	if _, dis := p.PageProps["disambiguation"]; dis {
+		return Article{}, fmt.Errorf("%w: %q is a disambiguation page", ErrNotFound, p.Title)
+	}
 	a := Article{Title: p.Title, URL: p.FullURL, Extract: p.Extract}
 	for _, im := range p.Images {
 		// The namespace comes localised ("Файл:"); Commons wants "File:".
@@ -115,6 +123,84 @@ func (c *Client) Fetch(ctx context.Context, title string) (Article, error) {
 		a.Images = append(a.Images, im.Title)
 	}
 	return a, nil
+}
+
+// Search returns article titles for a free-form query, best match first.
+func (c *Client) Search(ctx context.Context, query string, limit int) ([]string, error) {
+	var r struct {
+		Query struct {
+			Search []struct {
+				Title string `json:"title"`
+			} `json:"search"`
+		} `json:"query"`
+	}
+	if err := c.get(ctx, url.Values{
+		"action": {"query"}, "list": {"search"}, "srsearch": {query}, "srnamespace": {"0"}, "srlimit": {fmt.Sprint(limit)},
+	}, &r); err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(r.Query.Search))
+	for _, s := range r.Query.Search {
+		out = append(out, s.Title)
+	}
+	return out, nil
+}
+
+// Resolve keeps the titles that are real articles (redirects followed, missing pages and
+// disambiguation pages dropped) and returns their canonical titles in the input order.
+func (c *Client) Resolve(ctx context.Context, titles []string) ([]string, error) {
+	if len(titles) == 0 {
+		return nil, nil
+	}
+	if len(titles) > 50 {
+		titles = titles[:50]
+	}
+	var r struct {
+		Query struct {
+			Normalized []struct{ From, To string } `json:"normalized"`
+			Redirects  []struct{ From, To string } `json:"redirects"`
+			Pages      []struct {
+				Title     string            `json:"title"`
+				Missing   bool              `json:"missing"`
+				Invalid   bool              `json:"invalid"`
+				PageProps map[string]string `json:"pageprops"`
+			} `json:"pages"`
+		} `json:"query"`
+	}
+	if err := c.get(ctx, url.Values{
+		"action": {"query"}, "prop": {"pageprops"}, "ppprop": {"disambiguation"}, "redirects": {"1"},
+		"titles": {strings.Join(titles, "|")},
+	}, &r); err != nil {
+		return nil, err
+	}
+	ok := map[string]bool{}
+	for _, p := range r.Query.Pages {
+		if _, dis := p.PageProps["disambiguation"]; !p.Missing && !p.Invalid && !dis {
+			ok[p.Title] = true
+		}
+	}
+	follow := func(t string) string {
+		for _, n := range r.Query.Normalized {
+			if n.From == t {
+				t = n.To
+			}
+		}
+		for _, n := range r.Query.Redirects {
+			if n.From == t {
+				t = n.To
+			}
+		}
+		return t
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range titles {
+		if t = follow(t); ok[t] && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out, nil
 }
 
 // CategoryMembers lists article titles of a category (no sub-categories, no files).

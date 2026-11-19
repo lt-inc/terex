@@ -2,13 +2,17 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
+	"terex/proto/llmctl"
 	"terex/story-engine/internal/engine"
 	"terex/story-engine/internal/llm"
 )
@@ -27,12 +31,98 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
 	mux.HandleFunc("GET /metrics", s.metrics)
 	mux.Handle("GET /flows", s.auth(http.HandlerFunc(s.flows)))
+	mux.Handle("POST /flows", s.auth(http.HandlerFunc(s.saveFlow)))
+	mux.Handle("PUT /flows/{id}", s.auth(http.HandlerFunc(s.saveFlow)))
+	mux.Handle("DELETE /flows/{id}", s.auth(http.HandlerFunc(s.deleteFlow)))
 	mux.Handle("GET /stories", s.auth(http.HandlerFunc(s.list)))
 	mux.Handle("GET /stories/{id}", s.auth(http.HandlerFunc(s.get)))
 	mux.Handle("POST /stories", s.auth(http.HandlerFunc(s.create)))
 	mux.Handle("GET /stories/{id}/video", s.auth(http.HandlerFunc(s.video)))
 	mux.Handle("POST /stories/{id}/retry", s.auth(http.HandlerFunc(s.retry)))
+	mux.Handle("POST /stories/{id}/publish", s.auth(http.HandlerFunc(s.publish)))
+	mux.Handle("GET /llm/status", s.auth(http.HandlerFunc(s.llmStatus)))
 	return mux
+}
+
+// fail answers an engine error: 400 for the caller's mistakes, 404 for missing things, 502 otherwise.
+func fail(w http.ResponseWriter, err error) {
+	code := http.StatusBadGateway
+	switch {
+	case errors.Is(err, engine.ErrInvalid):
+		code = http.StatusBadRequest
+	case errors.Is(err, engine.ErrNotFound):
+		code = http.StatusNotFound
+	}
+	writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<18)).Decode(v); err != nil {
+		writeJSON(w, 400, map[string]string{"error": "bad JSON"})
+		return false
+	}
+	return true
+}
+
+func (s *Server) saveFlow(w http.ResponseWriter, r *http.Request) {
+	var f engine.Flow
+	if !decode(w, r, &f) {
+		return
+	}
+	f.ID = r.PathValue("id") // empty for POST: the engine assigns one
+	out, err := s.Engine.SaveFlow(r.Context(), f)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if s.Kick != nil {
+		s.Kick()
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) deleteFlow(w http.ResponseWriter, r *http.Request) {
+	if err := s.Engine.DeleteFlow(r.Context(), r.PathValue("id")); err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) publish(w http.ResponseWriter, r *http.Request) {
+	var in engine.PublishRequest
+	if !decode(w, r, &in) {
+		return
+	}
+	st, err := s.Engine.Publish(r.Context(), r.PathValue("id"), in)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	writeJSON(w, 200, st)
+}
+
+// llmStatus is what the AI tab shows for the "stories" scope: keys, env defaults, OpenRouter spend.
+func (s *Server) llmStatus(w http.ResponseWriter, r *http.Request) {
+	if s.LLM == nil {
+		writeJSON(w, 503, map[string]string{"error": "llm is not configured"})
+		return
+	}
+	d := s.LLM.Defaults
+	if d.Effort == "" {
+		d.Effort = s.LLM.ReasoningEffort
+	}
+	st := llmctl.Status{Providers: s.LLM.Keys(), Defaults: d}
+	if s.LLM.APIKey != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+		defer cancel()
+		info, err := llmctl.OpenRouterKeyInfo(ctx, nil, s.LLM.APIKey)
+		if err != nil {
+			st.KeyError = err.Error()
+		}
+		st.OpenRouterKey = info
+	}
+	writeJSON(w, 200, st)
 }
 
 func (s *Server) auth(next http.Handler) http.Handler {
@@ -55,7 +145,11 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 func (s *Server) flows(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.Engine.Flows)
+	flows := s.Engine.ListFlows()
+	if flows == nil {
+		flows = []engine.Flow{}
+	}
+	writeJSON(w, 200, flows)
 }
 
 func (s *Server) list(w http.ResponseWriter, r *http.Request) {
@@ -95,7 +189,7 @@ func (s *Server) video(w http.ResponseWriter, r *http.Request) {
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		FlowID string `json:"flow_id"`
-		Topic  string `json:"topic"` // Wikipedia article title; empty = the flow picks one
+		Topic  string `json:"topic"` // Wikipedia article title or a free-form request; empty = the flow picks one
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&in); err != nil {
 		writeJSON(w, 400, map[string]string{"error": "bad JSON"})

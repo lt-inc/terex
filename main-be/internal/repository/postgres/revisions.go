@@ -30,7 +30,7 @@ func (s *Store) InitializeRevision(ctx context.Context, clipID string) error {
 	defer tx.Rollback(ctx)
 	var id int64
 	err = tx.QueryRow(ctx, `INSERT INTO clip_revisions(clip_id,revision_no,spec,bucket,object)
-      SELECT clip_id,1,jsonb_build_object('start_sec',start_sec,'end_sec',end_sec,'title',title,'description','','hashtags',hashtags,'cues','[]'::jsonb),bucket,object FROM clips WHERE clip_id=$1
+      SELECT clip_id,1,jsonb_build_object('start_sec',start_sec,'end_sec',end_sec,'title',title,'description',COALESCE((SELECT j.meta_description FROM jobs j WHERE j.job_id=clips.job_id),''),'hashtags',hashtags,'cues','[]'::jsonb),bucket,object FROM clips WHERE clip_id=$1
       ON CONFLICT(clip_id,revision_no) WHERE NOT publication_only DO UPDATE SET clip_id=EXCLUDED.clip_id RETURNING id`, clipID).Scan(&id)
 	if err != nil {
 		return mapErr(err)

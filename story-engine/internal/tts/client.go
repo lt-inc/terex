@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"terex/story-engine/internal/cache"
 )
 
 type Client struct {
@@ -48,6 +50,7 @@ func (c *Client) Synthesize(ctx context.Context, r Request) (string, error) {
 		}
 		path = filepath.Join(c.CacheDir, hex.EncodeToString(sum[:8])+".wav")
 		if _, err := os.Stat(path); err == nil {
+			cache.Touch(path)
 			return path, nil
 		}
 	}

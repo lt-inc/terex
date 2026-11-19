@@ -270,7 +270,7 @@ jobs:
 
       - uses: docker/build-push-action@v5
         with:
-          context: story-engine
+          context: .
           file: story-engine/Dockerfile
           push: true
           provenance: false

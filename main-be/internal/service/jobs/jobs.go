@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
 
@@ -125,6 +126,27 @@ func (s *Service) subJob(ctx context.Context, jobID string, accounts map[string]
 	return sj, nil
 }
 
+// jobMetadata checks the card's publication metadata against the limits the editor enforces later,
+// so a bad title fails the request instead of the publication.
+func jobMetadata(card domain.VideoCard) (domain.JobMetadata, error) {
+	m := domain.JobMetadata{Title: strings.TrimSpace(card.Title), Description: strings.TrimSpace(card.Description)}
+	for _, h := range card.Hashtags {
+		if h = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(h), "#")); h != "" {
+			m.Hashtags = append(m.Hashtags, h)
+		}
+	}
+	if m.Title == "" && m.Description == "" && len(m.Hashtags) == 0 {
+		return m, nil
+	}
+	if utf8.RuneCountInString(m.Title) > 100 || len(m.Description) > 5000 || len(m.Hashtags) > 30 {
+		return m, fmt.Errorf("%w: title is up to 100 characters, description up to 5000 bytes, up to 30 hashtags", domain.ErrInvalid)
+	}
+	if strings.ContainsAny(m.Title, "<>") || strings.ContainsAny(m.Description, "<>") {
+		return m, fmt.Errorf("%w: title and description cannot contain angle brackets", domain.ErrInvalid)
+	}
+	return m, nil
+}
+
 // FlowJob marks a job created by an automatic flow; the zero value is an ordinary job.
 type FlowJob struct{ SourceKind, SourceID, OutputFormat string }
 
@@ -158,11 +180,16 @@ func (s *Service) create(ctx context.Context, card domain.VideoCard, channelID *
 	if wmErr != nil {
 		return "", fmt.Errorf("%w: %v", domain.ErrInvalid, wmErr)
 	}
+	meta, err := jobMetadata(card)
+	if err != nil {
+		return "", err
+	}
 	nj := domain.NewJob{
 		JobID: jobID, ChannelID: channelID, YoutubeURL: card.YoutubeURL, IsVertical: card.MakeVertical,
 		IsSubtitles: card.AddSubtitles, SliceMode: mode, MinVideoDuration: minDur,
 		IsCircle: card.Shape == "circle", ApproveMode: approve, Trace: telemetry.TraceID(ctx),
 		SourceKind: fj.SourceKind, SourceID: fj.SourceID, OutputFormat: fj.OutputFormat, Brand: card.Brand, Watermark: watermark,
+		Meta: meta,
 	}
 	if card.AddBackground && card.BackgroundName != "" {
 		id, err := s.Assets.GetOrCreateAssetByName(ctx, domain.KindBackground, card.BackgroundName)

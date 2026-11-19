@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { byDay, byModel, tokens, totals, usd } from "@/lib/llm";
 import type { LLMUsageRow } from "@/types/llm";
 
-const SERVICE: Record<string, string> = { "gpu-be": "Клипы", "news-collector": "Новости" };
+const SERVICE: Record<string, string> = { "gpu-be": "Клипы", "story-engine": "Истории", "news-collector": "Новости" };
 
 function Tile({ label, value, note }: { label: string; value: string; note?: string }) {
   return (

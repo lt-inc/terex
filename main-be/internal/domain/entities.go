@@ -105,6 +105,11 @@ type VideoCard struct {
 	Targets           []AccountTarget            `json:"targets"`
 	Brand             *msg.BrandOptions          `json:"brand,omitempty"`     // branded layout; background/banner come from the fields above
 	Watermark         *msg.WatermarkOptions      `json:"watermark,omitempty"` // blur of the source's watermark; nil = off
+	// Title, Description and Hashtags name the job's clips instead of the pipeline (story-engine sends
+	// the attribution its pictures' licenses require). Empty = the pipeline's own title.
+	Title       string   `json:"title,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Hashtags    []string `json:"hashtags,omitempty"`
 }
 
 // ── Job views ────────────────────────────────────────────────────────────────
@@ -210,7 +215,15 @@ type NewJob struct {
 	OutputFormat     string                // empty = legacy
 	Brand            *msg.BrandOptions     // nil = ordinary layout
 	Watermark        *msg.WatermarkOptions // nil = the watermark stays
+	Meta             JobMetadata
 	SubJobs          []NewSubJob
+}
+
+// JobMetadata is the publication metadata a job brings with its video; zero = none.
+type JobMetadata struct {
+	Title       string
+	Description string
+	Hashtags    []string
 }
 
 type NewSubJob struct {

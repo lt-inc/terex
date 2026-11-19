@@ -8,6 +8,7 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const TITLES: Record<LLMScope, { title: string; hint: string }> = {
   clips: { title: "Клипы", hint: "gpu-be: выбор хайлайтов и перевод субтитров" },
+  stories: { title: "Истории", hint: "story-engine: сценарий, проверка фактов и подбор тем (проверка кадров — своей моделью STORY_MODEL_VISION)" },
   news: { title: "Новости", hint: "news-collector: посты и статьи сайта (эмбеддинги всегда через OpenRouter)" },
 };
 const PROVIDERS: { id: LLMProvider; label: string }[] = [

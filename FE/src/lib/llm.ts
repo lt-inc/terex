@@ -5,14 +5,22 @@ function json(method: string, data: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
 }
 
-// Clips (gpu-be) are configured in main-be, news in news-collector (through the /api/news proxy).
-const base: Record<LLMScope, string> = { clips: "/llm", news: "/news/llm" };
+// Clips (gpu-be) and stories (story-engine) are configured in main-be, news in news-collector (through
+// the /api/news proxy).
+const base: Record<LLMScope, string> = { clips: "/llm", stories: "/llm/stories", news: "/news/llm" };
+
+export const SCOPE_LABEL: Record<LLMScope, string> = { clips: "Клипы", stories: "Истории", news: "Новости" };
+
+// Usage lives where it is recorded: main-be's report covers gpu-be and story-engine, news-collector its own.
+export type UsageSource = "main" | "news";
+export const USAGE_SOURCES: UsageSource[] = ["main", "news"];
+export const USAGE_LABEL: Record<UsageSource, string> = { main: "клипы и истории", news: "новости" };
 
 export const fetchLLMOverview = (scope: LLMScope, signal?: AbortSignal) => request<LLMOverview>(base[scope], { signal });
 export const saveLLMSettings = (scope: LLMScope, settings: LLMSettings) =>
   request<LLMOverview>(`${base[scope]}/settings`, json("PUT", settings));
-export const fetchLLMUsage = (scope: LLMScope, days: number, signal?: AbortSignal) =>
-  request<LLMUsageReport>(`${base[scope]}/usage?days=${days}`, { signal });
+export const fetchLLMUsage = (source: UsageSource, days: number, signal?: AbortSignal) =>
+  request<LLMUsageReport>(`${source === "news" ? "/news/llm" : "/llm"}/usage?days=${days}`, { signal });
 export const fetchLLMModels = (signal?: AbortSignal) => request<LLMModels>("/llm/models", { signal });
 
 export const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;

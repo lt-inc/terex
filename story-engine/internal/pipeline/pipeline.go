@@ -54,7 +54,7 @@ func Write(ctx context.Context, c *llm.Client, model string, a wiki.Article, st 
 		user += "\nПредыдущая версия отклонена: " + feedback + "\nИсправь и верни сценарий целиком.\n"
 	}
 	var d Draft
-	u, err := c.JSON(ctx, llm.Request{Model: model, System: writerSystem, User: user, MaxTokens: 16000, Temperature: 0.4}, &d)
+	u, err := c.JSON(ctx, llm.Request{Model: model, System: writerSystem, User: user, MaxTokens: 16000, Temperature: 0.4, Operation: "script"}, &d)
 	if err != nil {
 		return d, u, err
 	}
@@ -121,7 +121,8 @@ type CheckResult struct {
 }
 
 // Check removes sentences whose evidence is not in the article or that the checker model rejects.
-func Check(ctx context.Context, c *llm.Client, model string, a wiki.Article, d Draft) (CheckResult, llm.Usage, error) {
+// useLLM=false keeps only the deterministic quote check; an empty model is the scope's current one.
+func Check(ctx context.Context, c *llm.Client, model string, useLLM bool, a wiki.Article, d Draft) (CheckResult, llm.Usage, error) {
 	var res CheckResult
 	ok := make([]bool, len(d.Sentences))
 	for i, s := range d.Sentences {
@@ -131,7 +132,7 @@ func Check(ctx context.Context, c *llm.Client, model string, a wiki.Article, d D
 		}
 	}
 	var spent llm.Usage
-	if model != "" {
+	if useLLM {
 		var b strings.Builder
 		fmt.Fprintf(&b, "Статья «%s»:\n\n%s\n\nПредложения ролика:\n", a.Title, articleForPrompt(a))
 		for i, s := range d.Sentences {
@@ -140,7 +141,7 @@ func Check(ctx context.Context, c *llm.Client, model string, a wiki.Article, d D
 		var out struct {
 			Verdicts []Verdict `json:"verdicts"`
 		}
-		u, err := c.JSON(ctx, llm.Request{Model: model, System: checkerSystem, User: b.String(), MaxTokens: 12000}, &out)
+		u, err := c.JSON(ctx, llm.Request{Model: model, System: checkerSystem, User: b.String(), MaxTokens: 12000, Operation: "fact_check"}, &out)
 		spent = u
 		if err != nil {
 			return res, spent, err
