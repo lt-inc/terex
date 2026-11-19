@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -88,6 +90,20 @@ func main() {
 	}
 	end()
 
+	// `news-collector seed-ads < templates.json` imports advert templates and exits.
+	if len(os.Args) > 1 && os.Args[1] == "seed-ads" {
+		var seeds []service.AdSeed
+		if err = json.NewDecoder(io.LimitReader(os.Stdin, 64<<20)).Decode(&seeds); err != nil {
+			fatal(log, "seed-ads: stdin must be a JSON array of templates", "err", err)
+		}
+		created, skipped, err := service.New(cfg, store, nil, nil, nil, nil, sealer, log).SeedAdTemplates(ctx, seeds)
+		if err != nil {
+			fatal(log, "seed-ads failed", "created", created, "skipped", skipped, "err", err)
+		}
+		log.Info("ad templates imported", "created", created, "skipped", skipped)
+		return
+	}
+
 	// Feed and article URLs are operator-supplied: the safe client refuses non-public addresses.
 	web := safehttp.New(30*time.Second, false)
 	chat := llm.New(os.Getenv("OPENROUTER_API_KEY"), env("OPENROUTER_MODEL", "openrouter/free"), env("NEWS_EMBEDDING_MODEL", "openai/text-embedding-3-small")).WithLogger(log)
@@ -113,6 +129,7 @@ func main() {
 	svc.WithSite(service.SiteConfig{BaseURL: os.Getenv("SITE_BASE_URL"), IndexNowKey: os.Getenv("INDEXNOW_KEY"), HTTP: web})
 	prometheus.MustRegister(svc.MetricsCollector())
 	go svc.Run(ctx)
+	go svc.RunAdTracker(ctx)
 
 	started := time.Now()
 	server := &http.Server{

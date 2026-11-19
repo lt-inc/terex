@@ -122,7 +122,7 @@ Tests: `cd story-engine && GOWORK=off go test ./...`, `cd tts && python -m pytes
 | Watermark editor | `POST /watermark/frames` `{url}` (channel or video link) → stills of the channel's newest video (data URLs) + regions the detector suggests |
 | YouTube flows | `/youtube/flows`, `/flows/{id}/{run,sources,candidates}`, `/youtube/quota`; see `docs/YOUTUBE-FLOWS.ru.md` |
 | AI | `GET /llm` (clips scope: panel choice, effective provider/model, gpu-be keys + OpenRouter key spend), `PUT /llm/settings` `{provider, openrouter_model, anthropic_model, effort}`, `GET /llm/usage?days=N` (per day × service × operation × provider × model), `GET /llm/models` (OpenRouter list, cached 1 h); the news scope is the same API at `/api/news/llm*` |
-| News | `/api/news/*` is proxied to news-collector (`NEWS_COLLECTOR_URL`, bearer `NEWS_SERVICE_TOKEN`): sources, Telegram channels, flows, posts; see `docs/NEWS-COLLECTOR.ru.md` |
+| News | `/api/news/*` is proxied to news-collector (`NEWS_COLLECTOR_URL`, bearer `NEWS_SERVICE_TOKEN`): sources, Telegram channels, flows, posts, advertising posts (`ads*`: templates, per-advert invite links with join counting via the bots' `getUpdates`, delivery to the operator's bot chat); see `docs/NEWS-COLLECTOR.ru.md` |
 | Stories | `/api/story/*` is proxied to story-engine (`STORY_ENGINE_URL`, bearer `STORY_SERVICE_TOKEN`): `GET/POST /flows`, `PUT/DELETE /flows/{id}`, `GET/POST /stories`, `GET /stories/{id}`, `/stories/{id}/{video,retry,publish}`; AI scope at `GET /api/llm/stories`, `PUT /api/llm/stories/settings` |
 | Health | `GET /healthz` |
 

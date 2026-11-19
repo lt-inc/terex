@@ -1,5 +1,13 @@
 import { request } from "./api";
 import type {
+  NewsAdInput,
+  NewsAdItem,
+  NewsAdNews,
+  NewsAdPost,
+  NewsAdPreview,
+  NewsAdRecipient,
+  NewsAdStatus,
+  NewsAdTemplate,
   NewsArticle,
   NewsChannel,
   NewsFeedPreview,
@@ -84,3 +92,34 @@ export const editNewsSiteArticle = (id: number, patch: NewsSiteEdit) => request<
 export const publishNewsSiteArticle = (id: number) => request<NewsSiteArticle>(`${base}/site/articles/${id}/publish`, json("POST", {}));
 export const rejectNewsSiteArticle = (id: number) => request<NewsSiteArticle>(`${base}/site/articles/${id}/reject`, json("POST", {}));
 export const generateNewsSiteArticle = (flowID: number) => request<NewsSiteArticle | null>(`${base}/flows/${flowID}/generate-site`, json("POST", {}));
+
+// ---- advertising posts ----
+
+export const fetchAdTemplates = (signal?: AbortSignal) => request<NewsAdTemplate[]>(`${base}/ads/templates`, { signal });
+export const createAdTemplate = (t: Partial<NewsAdTemplate>) => request<NewsAdTemplate>(`${base}/ads/templates`, json("POST", t));
+export const updateAdTemplate = (id: number, patch: Partial<NewsAdTemplate>) =>
+  request<NewsAdTemplate>(`${base}/ads/templates/${id}`, json("PATCH", patch));
+export const deleteAdTemplate = (id: number) => request<{ ok: boolean }>(`${base}/ads/templates/${id}`, { method: "DELETE" });
+
+export const uploadAdImage = (dataBase64: string) => request<{ id: number }>(`${base}/ads/images`, json("POST", { data_base64: dataBase64 }));
+export const adImageURL = (id: number) => `/api${base}/ads/images/${id}`;
+
+export const fetchAdChannelNews = (channelID: number, signal?: AbortSignal) =>
+  request<NewsAdNews[]>(`${base}/ads/channels/${channelID}/news?limit=20`, { signal });
+export const fetchAdRecipients = (signal?: AbortSignal) => request<NewsAdRecipient[]>(`${base}/ads/recipients`, { signal });
+export const previewAd = (input: NewsAdInput) => request<NewsAdPreview>(`${base}/ads/preview`, json("POST", input));
+export const generateAdTeasers = (templateID: number, postIDs: number[]) =>
+  request<NewsAdItem[]>(`${base}/ads/teasers`, json("POST", { template_id: templateID, post_ids: postIDs }));
+
+export const fetchAds = (status: NewsAdStatus | "" = "", signal?: AbortSignal) =>
+  request<NewsAdPost[]>(`${base}/ads${status ? `?status=${status}` : ""}`, { signal });
+export const fetchAd = (id: number, signal?: AbortSignal) => request<NewsAdPost>(`${base}/ads/${id}`, { signal });
+export const createAd = (input: NewsAdInput & { title: string }) => request<NewsAdPost>(`${base}/ads`, json("POST", input));
+export const editAd = (
+  id: number,
+  patch: { title?: string; items?: { post_id: number; text: string }[]; html?: string; image_id?: number },
+) => request<NewsAdPost>(`${base}/ads/${id}`, json("PATCH", patch));
+export const sendAd = (id: number, userID: number) => request<{ sent_to: string }>(`${base}/ads/${id}/send`, json("POST", { user_id: userID }));
+export const archiveAd = (id: number, archived: boolean) =>
+  request<NewsAdPost>(`${base}/ads/${id}/${archived ? "archive" : "restore"}`, json("POST", {}));
+export const revokeAd = (id: number) => request<NewsAdPost>(`${base}/ads/${id}/revoke`, json("POST", {}));

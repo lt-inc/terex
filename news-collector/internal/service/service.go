@@ -231,6 +231,11 @@ func (s *Service) Status(ctx context.Context) (domain.Status, error) {
 	}
 	st.LastTickError = s.lastTickErr
 	s.stateMu.Unlock()
+	bots, err := s.store.BotPollStates(ctx)
+	if err != nil {
+		return st, err
+	}
+	st.AdBots = bots
 	return st, nil
 }
 
