@@ -1,0 +1,495 @@
+[
+ {
+  "message_id": 2,
+  "caption": "🤖 Нейросети выходят каждую неделю. Какие из них реально стоит открыть?\n\nМы проверяем за вас — и пишем коротко:\n✅ что умеет\n✅ работает ли в России\n✅ сколько стоит и есть ли бесплатный тариф\n\n🔥 Только за эту неделю:\n💰 Anthropic провела крупнейшее IPO в истории — $81,3 млрд\n⚡️ Google выпустила Gemini 4 Neon\n🧠 Microsoft показала сразу 7 своих моделей\n🆓 Gemini открыла бесплатный ИИ-агент «Задачи»\n\nБез «революций» и инфоцыган. Читается за минуту — экономит часы.\n\n👉 ПОДПИСАТЬСЯ НА «ИИ НА ПРАКТИКЕ»",
+  "caption_entities": [
+   {
+    "offset": 3,
+    "length": 68,
+    "type": "bold"
+   },
+   {
+    "offset": 126,
+    "length": 20,
+    "type": "bold"
+   },
+   {
+    "offset": 194,
+    "length": 21,
+    "type": "bold"
+   },
+   {
+    "offset": 219,
+    "length": 55,
+    "type": "text_link",
+    "url": "https://t.me/AI_in_work/110"
+   },
+   {
+    "offset": 278,
+    "length": 30,
+    "type": "text_link",
+    "url": "https://t.me/AI_in_work/106"
+   },
+   {
+    "offset": 312,
+    "length": 40,
+    "type": "text_link",
+    "url": "https://t.me/AI_in_work/103"
+   },
+   {
+    "offset": 356,
+    "length": 43,
+    "type": "text_link",
+    "url": "https://t.me/AI_in_work/99"
+   },
+   {
+    "offset": 470,
+    "length": 31,
+    "type": "text_link",
+    "url": "https://t.me/AI_in_work"
+   }
+  ],
+  "photo_file_id": "AgACAgIAAxkBAAMCav8tNL2W9x4exhabH7Vnzg08AAGyAAK_IGsbzmP5S7XEUelbBcMYAQADAgADeQADPQQ",
+  "photo_width": 1280,
+  "photo_height": 714
+ },
+ {
+  "message_id": 3,
+  "caption": "📊 ЦИФРЫ НЕДЕЛИ, которые касаются твоего кошелька:\n\n🔴 Двузначная — ключевая ставка ЦБ в 2027-м, возможно повышение\n🟢 111 млрд ₽ — спрос на ОФЗ при размещении 42,9 млрд\n🤖 1-й — индекс Мосбиржи, состав которого выбирает ИИ\n📈 +2,6% — реальный курс рубля за октябрь\n💳 2027 — цифровой рубль станет офлайн\n\nПока одни читают «аналитику» от инфоцыган, другие видят цифры первыми.\n\n«Молодой инвестор» — это:\n▫️ тикер, %, ₽ и дата — в первой строке\n▫️ одной фразой: что это значит для частного инвестора\n▫️ $SBER, $GAZP, $LKOH, ОФЗ, дивиденды, IPO\n▫️ никаких «покупай срочно» и сигналов\n\n👉 ПОДПИСАТЬСЯ — и узнавать о ставке раньше, чем двинется рынок.",
+  "caption_entities": [
+   {
+    "offset": 3,
+    "length": 47,
+    "type": "bold"
+   },
+   {
+    "offset": 55,
+    "length": 10,
+    "type": "bold"
+   },
+   {
+    "offset": 68,
+    "length": 47,
+    "type": "text_link",
+    "url": "https://t.me/young_investor_news/11"
+   },
+   {
+    "offset": 119,
+    "length": 10,
+    "type": "bold"
+   },
+   {
+    "offset": 132,
+    "length": 37,
+    "type": "text_link",
+    "url": "https://t.me/young_investor_news/8"
+   },
+   {
+    "offset": 173,
+    "length": 3,
+    "type": "bold"
+   },
+   {
+    "offset": 179,
+    "length": 44,
+    "type": "text_link",
+    "url": "https://t.me/young_investor_news/10"
+   },
+   {
+    "offset": 227,
+    "length": 5,
+    "type": "bold"
+   },
+   {
+    "offset": 235,
+    "length": 30,
+    "type": "text_link",
+    "url": "https://t.me/young_investor_news/6"
+   },
+   {
+    "offset": 269,
+    "length": 4,
+    "type": "bold"
+   },
+   {
+    "offset": 276,
+    "length": 28,
+    "type": "text_link",
+    "url": "https://t.me/young_investor_news/9"
+   },
+   {
+    "offset": 378,
+    "length": 18,
+    "type": "bold"
+   },
+   {
+    "offset": 476,
+    "length": 22,
+    "type": "bold"
+   },
+   {
+    "offset": 502,
+    "length": 5,
+    "type": "cashtag"
+   },
+   {
+    "offset": 509,
+    "length": 5,
+    "type": "cashtag"
+   },
+   {
+    "offset": 516,
+    "length": 5,
+    "type": "cashtag"
+   },
+   {
+    "offset": 586,
+    "length": 11,
+    "type": "text_link",
+    "url": "https://t.me/young_investor_news"
+   }
+  ],
+  "photo_file_id": "AgACAgIAAxkBAAMDav8tNBnE0ZvQzEJf974u5bO3X1AAAswgaxvOY_lL3GUylSuYW5ABAAMCAAN5AAM9BA",
+  "photo_width": 1280,
+  "photo_height": 714
+ },
+ {
+  "message_id": 4,
+  "caption": "🚨 Проверьте себя за 10 секунд:\n\n❓ Пароль от почты такой же, как от Госуслуг?\n❓ «Сотрудник банка» хоть раз просил код из СМС?\n❓ Родители знают, что ЦБ никогда не звонит?\n\nХоть один «да» или «не знаю» — этот канал для вас 👇\n\n🔐 Кибербез — про утечки, взломы и мошенников человеческим языком: что случилось → кого касается → что сделать прямо сейчас.\n\n⚡️ Свежее:\n▪️ Хакеры дали Nvidia 10 дней до публикации данных\n▪️ Вредоносный код на сайтах CNN, BBC, Zoom и IKEA\n▪️ Взлом сайта Международной федерации хоккея\n▪️ Хакеры атаковали Еврокомиссию\n\nБез паники и запугивания — только понятные шаги.\n\n👉 ПОДПИСАТЬСЯ и переслать родителям ❤️",
+  "caption_entities": [
+   {
+    "offset": 3,
+    "length": 28,
+    "type": "bold"
+   },
+   {
+    "offset": 228,
+    "length": 8,
+    "type": "text_link",
+    "url": "https://t.me/cyber_risk_security"
+   },
+   {
+    "offset": 271,
+    "length": 19,
+    "type": "bold"
+   },
+   {
+    "offset": 324,
+    "length": 24,
+    "type": "bold"
+   },
+   {
+    "offset": 354,
+    "length": 7,
+    "type": "bold"
+   },
+   {
+    "offset": 365,
+    "length": 47,
+    "type": "text_link",
+    "url": "https://t.me/cyber_risk_security/11"
+   },
+   {
+    "offset": 416,
+    "length": 47,
+    "type": "text_link",
+    "url": "https://t.me/cyber_risk_security/5"
+   },
+   {
+    "offset": 467,
+    "length": 42,
+    "type": "text_link",
+    "url": "https://t.me/cyber_risk_security/7"
+   },
+   {
+    "offset": 513,
+    "length": 29,
+    "type": "text_link",
+    "url": "https://t.me/cyber_risk_security/12"
+   },
+   {
+    "offset": 597,
+    "length": 11,
+    "type": "text_link",
+    "url": "https://t.me/cyber_risk_security"
+   }
+  ],
+  "photo_file_id": "AgACAgIAAxkBAAMEav8tNKg453axBVWJjEEMB3VlKlEAAs8gaxvOY_lLITsanNGwb1EBAAMCAAN5AAM9BA",
+  "photo_width": 1280,
+  "photo_height": 714
+ },
+ {
+  "message_id": 5,
+  "caption": "💋 Ох, что сегодня было… 👀\n\n💍 Кто из актрис впервые вышла в свет с мужем и назвала его «наградой»? → Пересильд читать →\n\n🚔 Какого блогера задержали в Италии? → Слобоженко читать →\n\n💄 Кто из блогеров признался в увеличении губ? → Боня читать →\n\n🎤 Кого упрекнули за одно-единственное слово в поздравлении? → Долину читать →\n\n😱 Кто годами скрывал болезнь под гримом? → Сати Казанова читать →\n\nУгадали всех? Тогда вам точно к нам 😏\n\nЗВЁЗДНЫЙ СЛИВ — романы, разводы, скандалы и громкие заявления звёзд и блогеров. Только факты из источников — но интереснее любого сериала 🍿\n\n👉 ПОДПИСАТЬСЯ",
+  "caption_entities": [
+   {
+    "offset": 3,
+    "length": 21,
+    "type": "bold"
+   },
+   {
+    "offset": 103,
+    "length": 9,
+    "type": "spoiler"
+   },
+   {
+    "offset": 113,
+    "length": 8,
+    "type": "text_link",
+    "url": "https://t.me/zvezdniy_sliv/15"
+   },
+   {
+    "offset": 163,
+    "length": 10,
+    "type": "spoiler"
+   },
+   {
+    "offset": 174,
+    "length": 8,
+    "type": "text_link",
+    "url": "https://t.me/zvezdniy_sliv/11"
+   },
+   {
+    "offset": 233,
+    "length": 4,
+    "type": "spoiler"
+   },
+   {
+    "offset": 238,
+    "length": 8,
+    "type": "text_link",
+    "url": "https://t.me/zvezdniy_sliv/16"
+   },
+   {
+    "offset": 311,
+    "length": 6,
+    "type": "spoiler"
+   },
+   {
+    "offset": 318,
+    "length": 8,
+    "type": "text_link",
+    "url": "https://t.me/zvezdniy_sliv/8"
+   },
+   {
+    "offset": 372,
+    "length": 13,
+    "type": "spoiler"
+   },
+   {
+    "offset": 386,
+    "length": 8,
+    "type": "text_link",
+    "url": "https://t.me/zvezdniy_sliv/5"
+   },
+   {
+    "offset": 436,
+    "length": 13,
+    "type": "text_link",
+    "url": "https://t.me/zvezdniy_sliv"
+   },
+   {
+    "offset": 581,
+    "length": 11,
+    "type": "text_link",
+    "url": "https://t.me/zvezdniy_sliv"
+   }
+  ],
+  "photo_file_id": "AgACAgIAAxkBAAMFav8tNJpOW07T1V0AAaQ9gLTuZSimAALQIGsbzmP5S-2gDdokk6uIAQADAgADeQADPQQ",
+  "photo_width": 1280,
+  "photo_height": 714
+ },
+ {
+  "message_id": 6,
+  "caption": "🔥 ТОП-5 новостей IT, которые все обсуждают прямо сейчас:\n\n1️⃣ Anthropic привлекла $81 млрд — крупнейшее IPO в истории\n2️⃣ Microsoft предлагает уволиться 60 000 сотрудникам. Наделла объяснил зачем\n3️⃣ Nvidia заработала $115,8 млрд, но рынок засомневался в AI-буме\n4️⃣ Яндекс и Arenadata метят на 30–50% рынка СУБД\n5️⃣ Intel снова сокращает людей\n\nУзнал всё это только сейчас? Значит, ты ещё не подписан на IT Hot🔥\n\nЧто внутри:\n💸 зарплаты, найм и увольнения\n📉 сделки, IPO и отчёты техгигантов — с цифрами\n💬 одной фразой — что это значит для айтишников\n\nКоротко, по-человечески, без пресс-релизов.\n\n👉 ПОДПИСАТЬСЯ НА IT HOT",
+  "caption_entities": [
+   {
+    "offset": 3,
+    "length": 54,
+    "type": "bold"
+   },
+   {
+    "offset": 63,
+    "length": 55,
+    "type": "text_link",
+    "url": "https://t.me/it_hot_hub/16"
+   },
+   {
+    "offset": 123,
+    "length": 73,
+    "type": "text_link",
+    "url": "https://t.me/it_hot_hub/14"
+   },
+   {
+    "offset": 201,
+    "length": 62,
+    "type": "text_link",
+    "url": "https://t.me/it_hot_hub/15"
+   },
+   {
+    "offset": 268,
+    "length": 45,
+    "type": "text_link",
+    "url": "https://t.me/it_hot_hub/17"
+   },
+   {
+    "offset": 318,
+    "length": 27,
+    "type": "text_link",
+    "url": "https://t.me/it_hot_hub/10"
+   },
+   {
+    "offset": 406,
+    "length": 8,
+    "type": "text_link",
+    "url": "https://t.me/it_hot_hub"
+   },
+   {
+    "offset": 525,
+    "length": 29,
+    "type": "bold"
+   },
+   {
+    "offset": 604,
+    "length": 21,
+    "type": "text_link",
+    "url": "https://t.me/it_hot_hub"
+   }
+  ],
+  "photo_file_id": "AgACAgIAAxkBAAMGav8tNJGJkemvFE0cKJXVctM7o5sAAtEgaxvOY_lLkaX-zWIwt6IBAAMCAAN5AAM9BA",
+  "photo_width": 1280,
+  "photo_height": 714
+ },
+ {
+  "message_id": 7,
+  "caption": "🌴🚗 GTA 6 ВЫШЛА! 13 лет ожидания — позади.\n\nА теперь главный вопрос: ты знаешь все её секреты? 👀\n\n🎮 В игре 61 чит, но откроются только после сюжета\n⭐️ 99 на Metacritic — как у легендарной Ocarina of Time\n🕵️ Инсайд: 6 новых скриншотов утекли до релиза\n🏛 Спор о жестокости GTA 6 дошёл до Конгресса США\n🤒 «GTA-грипп»: люди массово берут отгулы\n\nGTA 6 News — всё о Вайс-Сити в одном месте:\n🔓 читы, пасхалки и секреты\n🗺 карта Леониды, геймплей, GTA Online\n🕵️ утечки и инсайды — всегда с пометкой и источником\n🚫 без спойлеров в первой строке\n\n👉 ЗАЛЕТАЙ В КАНАЛ — пока все ещё ищут чит-коды 😎",
+  "caption_entities": [
+   {
+    "offset": 5,
+    "length": 12,
+    "type": "bold"
+   },
+   {
+    "offset": 70,
+    "length": 25,
+    "type": "bold"
+   },
+   {
+    "offset": 103,
+    "length": 47,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hub_news/20"
+   },
+   {
+    "offset": 154,
+    "length": 52,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hub_news/14"
+   },
+   {
+    "offset": 211,
+    "length": 43,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hub_news/21"
+   },
+   {
+    "offset": 258,
+    "length": 46,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hub_news/23"
+   },
+   {
+    "offset": 308,
+    "length": 38,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hub_news/19"
+   },
+   {
+    "offset": 348,
+    "length": 10,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hub_news"
+   },
+   {
+    "offset": 482,
+    "length": 30,
+    "type": "bold"
+   },
+   {
+    "offset": 550,
+    "length": 15,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hub_news"
+   }
+  ],
+  "photo_file_id": "AgACAgIAAxkBAAMHav8tNNRLVYacxZshhux4ndoqEFgAAtMgaxvOY_lL9_xSCEneLKYBAAMCAAN5AAM9BA",
+  "photo_width": 1280,
+  "photo_height": 714
+ },
+ {
+  "message_id": 8,
+  "caption": "🌴🏍 GTA VI IS OUT. 13 years of waiting — done.\n\nNow the real question: do you know all its secrets? 👀\n\n🎮 61 cheats — locked until you beat all 91 story missions\n⭐️ A 99 on Metacritic — tying Ocarina of Time's all-time record\n🎬 Lucia's actress confirmed via The Game Awards\n🖥 Digital Foundry: why 30fps makes sense\n🤒 'GTA flu' sweeps offices worldwide\n\nGTA VI Hot news — your daily Vice City feed:\n🔓 cheats, easter eggs and hidden content\n🗺 Leonida map, gameplay, GTA Online\n🕵️ leaks and insider reports — always labeled, always sourced\n🚫 no story spoilers in the first line\n\n👉 JOIN THE CHANNEL while everyone else is still googling cheat codes 😎",
+  "caption_entities": [
+   {
+    "offset": 5,
+    "length": 14,
+    "type": "bold"
+   },
+   {
+    "offset": 72,
+    "length": 28,
+    "type": "bold"
+   },
+   {
+    "offset": 108,
+    "length": 55,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hot_hub/16"
+   },
+   {
+    "offset": 167,
+    "length": 60,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hot_hub/7"
+   },
+   {
+    "offset": 231,
+    "length": 45,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hot_hub/12"
+   },
+   {
+    "offset": 280,
+    "length": 38,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hot_hub/9"
+   },
+   {
+    "offset": 322,
+    "length": 34,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hot_hub/10"
+   },
+   {
+    "offset": 358,
+    "length": 15,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hot_hub"
+   },
+   {
+    "offset": 514,
+    "length": 30,
+    "type": "bold"
+   },
+   {
+    "offset": 588,
+    "length": 16,
+    "type": "text_link",
+    "url": "https://t.me/gta6_hot_hub"
+   }
+  ],
+  "photo_file_id": "AgACAgIAAxkBAAMIav8tNJU_AAEYZfSMEy4TA04iAszlAALUIGsbzmP5S2EwswuB0BMYAQADAgADeQADPQQ",
+  "photo_width": 1280,
+  "photo_height": 714
+ }
+]

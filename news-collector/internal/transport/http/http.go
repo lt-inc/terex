@@ -84,6 +84,7 @@ func Handler(a *API) http.Handler {
 	api.HandleFunc("POST /api/site/articles/{id}/publish", a.publishSiteArticle)
 	api.HandleFunc("POST /api/site/articles/{id}/reject", a.rejectSiteArticle)
 	api.HandleFunc("POST /api/flows/{id}/generate-site", a.generateSite)
+	registerAds(api, a)
 
 	mux.Handle("/api/", a.auth(api))
 	mux.Handle("/public/site/", a.authToken(a.SiteToken, siteRoutes(a)))

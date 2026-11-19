@@ -17,7 +17,19 @@ type NewsProxy struct {
 	Client     *http.Client
 }
 
-var newsPath = regexp.MustCompile(`^(status|llm(/settings|/usage)?|articles|sources(/test|/\d{1,18}(/fetch)?)?|channels(/\d{1,18}(/(verify|test))?)?|flows(/\d{1,18}(/(generate|generate-site|stories))?)?|posts(/\d{1,18}(/(approve|reject|hold|preview|images))?)?|site/articles(/\d{1,18}(/(publish|reject))?)?)$`)
+var newsPath = regexp.MustCompile(`^(status|llm(/settings|/usage)?|articles|sources(/test|/\d{1,18}(/fetch)?)?|channels(/\d{1,18}(/(verify|test))?)?|flows(/\d{1,18}(/(generate|generate-site|stories))?)?|posts(/\d{1,18}(/(approve|reject|hold|preview|images))?)?|site/articles(/\d{1,18}(/(publish|reject))?)?|ads(/(templates(/\d{1,18})?|images(/\d{1,18})?|channels/\d{1,18}/news|recipients|preview|teasers|\d{1,18}(/(send|archive|restore|revoke))?))?)$`)
+
+// Advert pictures are uploaded as base64 JSON (up to 5 MB of image) and served back as images.
+var (
+	newsImageUpload = "ads/images"
+	newsImagePath   = regexp.MustCompile(`^ads/images/\d{1,18}$`)
+	newsImageTypes  = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true}
+)
+
+const (
+	newsBodyLimit  = 1 << 20
+	newsImageLimit = 8 << 20
+)
 
 func (p *NewsProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p == nil || p.URL == "" || p.Token == "" {
@@ -41,8 +53,12 @@ func (p *NewsProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base.RawQuery = r.URL.RawQuery
-	body, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
-	if err != nil || len(body) > 1<<20 {
+	bodyLimit := newsBodyLimit
+	if suffix == newsImageUpload {
+		bodyLimit = newsImageLimit
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, int64(bodyLimit)+1))
+	if err != nil || len(body) > bodyLimit {
 		writeJSON(w, 400, map[string]string{"detail": "request is too large"})
 		return
 	}
@@ -71,6 +87,14 @@ func (p *NewsProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
 		writeJSON(w, 502, map[string]string{"detail": "news collector redirects are unsupported"})
+		return
+	}
+	if ct := res.Header.Get("Content-Type"); res.StatusCode == 200 && newsImagePath.MatchString(suffix) && newsImageTypes[ct] {
+		w.Header().Set("Content-Type", ct)
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(200)
+		_, _ = w.Write(data)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

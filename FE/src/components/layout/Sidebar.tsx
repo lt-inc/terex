@@ -95,6 +95,7 @@ const ADMIN_GROUPS = [
       { href: "/admin/news", label: "Потоки" },
       { href: "/admin/news/posts", label: "Посты" },
       { href: "/admin/news/calendar", label: "Календарь" },
+      { href: "/admin/news/ads", label: "Реклама" },
       { href: "/admin/news/sources", label: "Источники" },
       { href: "/admin/news/channels", label: "Telegram-каналы" },
     ],

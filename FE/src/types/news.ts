@@ -198,9 +198,90 @@ export interface NewsStatus {
   last_fetch_at: string | null;
   last_tick_at: string | null;
   last_tick_error: string;
+  ad_bots?: NewsBotPollState[];
 }
 
 export interface NewsFeedPreview {
   title: string;
   items: { title: string; link: string; published: string }[];
+}
+
+// ---- advertising posts ----
+
+export interface NewsBotPollState {
+  bot_id: number;
+  bot_username: string;
+  last_ok_at: string | null;
+  last_error: string;
+}
+
+export interface NewsAdTemplate {
+  id: number;
+  channel_id: number;
+  channel_title?: string;
+  name: string;
+  body: string;
+  image_id: number | null;
+  news_count: number;
+  teaser_prompt: string;
+  posts: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NewsAdItem {
+  post_id: number;
+  url: string;
+  text: string;
+}
+
+export type NewsAdStatus = "active" | "archived" | "revoked";
+
+export interface NewsAdPost {
+  id: number;
+  template_id: number | null;
+  template_name: string;
+  channel_id: number;
+  channel_title: string;
+  title: string;
+  items: NewsAdItem[];
+  html: string;
+  image_id: number | null;
+  invite_link: string;
+  status: NewsAdStatus;
+  joins: number;
+  active: number;
+  last_join_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface NewsAdNews {
+  post_id: number;
+  title: string;
+  url: string;
+  published_at: string;
+}
+
+export interface NewsAdRecipient {
+  user_id: number;
+  bot_id: number;
+  username: string;
+  first_name: string;
+  created_at: string;
+}
+
+export interface NewsAdPreview {
+  html: string;
+  items: NewsAdItem[];
+  image_id: number | null;
+  length: number;
+  limit: number;
+}
+
+export interface NewsAdInput {
+  template_id: number;
+  title?: string;
+  items?: { post_id: number; text: string }[];
+  image_id?: number | null;
 }

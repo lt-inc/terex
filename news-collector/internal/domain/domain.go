@@ -204,6 +204,8 @@ type Status struct {
 	LastFetchAt    *time.Time `json:"last_fetch_at"`
 	LastTickAt     *time.Time `json:"last_tick_at"`
 	LastTickError  string     `json:"last_tick_error"`
+	// AdBots is the state of the invite-link join tracker, one entry per bot.
+	AdBots []BotPollState `json:"ad_bots"`
 }
 
 // Site article statuses. Articles are long-form pages for the public SEO site, written from the
