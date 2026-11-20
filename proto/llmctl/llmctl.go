@@ -20,6 +20,8 @@ const (
 	ScopeNews  = "news"  // news-collector: posts and site articles (stored by news-collector)
 	// ScopeStories is story-engine: scripts, fact-check and picture choice (stored by main-be).
 	ScopeStories = "stories"
+	// ScopeQuedula is the Quedula AI video editor (naeb-be): the settings are stored by Quedula itself.
+	ScopeQuedula = "quedula"
 )
 
 var ErrInvalid = errors.New("invalid llm settings")

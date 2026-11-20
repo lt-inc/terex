@@ -69,6 +69,9 @@ func (a *API) Router() http.Handler {
 			r.Put("/llm/settings", a.saveLLMSettings(llmctl.ScopeClips))
 			r.Get("/llm/stories", a.llmOverview(llmctl.ScopeStories))
 			r.Put("/llm/stories/settings", a.saveLLMSettings(llmctl.ScopeStories))
+			r.Get("/llm/quedula", a.llmQuedula)
+			r.Put("/llm/quedula/settings", a.saveLLMQuedula)
+			r.Get("/llm/quedula/usage", a.llmQuedulaUsage)
 			r.Get("/llm/usage", a.llmUsage)
 			r.Get("/llm/models", a.llmModels)
 		}

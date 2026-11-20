@@ -5,7 +5,7 @@ import UsageDashboard from "@/components/llm/UsageDashboard";
 import { SCOPE_LABEL, USAGE_LABEL, USAGE_SOURCES, fetchLLMModels, fetchLLMOverview, fetchLLMUsage } from "@/lib/llm";
 import type { LLMModels, LLMOverview, LLMScope, LLMUsageRow } from "@/types/llm";
 
-const SCOPES: LLMScope[] = ["clips", "stories", "news"];
+const SCOPES: LLMScope[] = ["clips", "stories", "news", "quedula"];
 const PERIODS = [1, 7, 30, 90];
 const button = "rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600 disabled:opacity-40";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
