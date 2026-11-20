@@ -34,7 +34,16 @@ type Repo interface {
 	CleanupLLMUsage(ctx context.Context, before time.Time) error
 }
 
+// QuedulaSource is the Quedula backend: it owns the scope quedula (settings, keys, usage); the panel
+// reaches it through main-be.
+type QuedulaSource interface {
+	Overview(ctx context.Context) (*llmctl.Overview, error)
+	Save(ctx context.Context, in llmctl.Settings) (*llmctl.Overview, error)
+	Usage(ctx context.Context, days int) (*llmctl.UsageReport, error)
+}
+
 type Service struct {
+	Quedula QuedulaSource // nil = QUEDULA_INTERNAL_URL is not set
 	Repo    Repo
 	Gateway workflow.LLMGateway // gpu-be: keys, env defaults, OpenRouter key spend (scope clips)
 	Stories StatusSource        // story-engine: the same for scope stories; nil = not deployed
@@ -264,4 +273,42 @@ func perMillion(v string) *float64 {
 	}
 	f *= 1e6
 	return &f
+}
+
+// ---- Quedula (scope quedula, stored and used by naeb-be) ----
+
+var errQuedulaNotConfigured = fmt.Errorf("%w: quedula is not configured", domain.ErrNotFound)
+
+// QuedulaOverview is the scope as Quedula reports it. If Quedula is down this fails for this card only:
+// the other scopes are unaffected.
+func (s *Service) QuedulaOverview(ctx context.Context) (*llmctl.Overview, error) {
+	if s.Quedula == nil {
+		return nil, errQuedulaNotConfigured
+	}
+	qctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return s.Quedula.Overview(qctx)
+}
+
+func (s *Service) QuedulaSave(ctx context.Context, in llmctl.Settings) (*llmctl.Overview, error) {
+	if s.Quedula == nil {
+		return nil, errQuedulaNotConfigured
+	}
+	v, err := in.Normalize()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
+	}
+	qctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return s.Quedula.Save(qctx, v)
+}
+
+func (s *Service) QuedulaUsage(ctx context.Context, days int) (*llmctl.UsageReport, error) {
+	if s.Quedula == nil {
+		return nil, errQuedulaNotConfigured
+	}
+	days = min(max(days, 1), 365)
+	qctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	return s.Quedula.Usage(qctx, days)
 }

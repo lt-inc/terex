@@ -25,6 +25,7 @@ type Config struct {
 	NewsCollectorURL            string
 	NewsCollectorToken          string
 	StoryEngineURL              string
+	QuedulaInternalURL          string
 	StoryEngineToken            string
 	TikTokUploaderURL           string
 	TikTokUploaderToken         string
@@ -63,6 +64,7 @@ func Load() Config {
 		NewsCollectorURL:            os.Getenv("NEWS_COLLECTOR_URL"),
 		NewsCollectorToken:          os.Getenv("NEWS_SERVICE_TOKEN"),
 		StoryEngineURL:              os.Getenv("STORY_ENGINE_URL"),
+		QuedulaInternalURL:          os.Getenv("QUEDULA_INTERNAL_URL"),
 		StoryEngineToken:            os.Getenv("STORY_SERVICE_TOKEN"),
 		TikTokUploaderURL:           os.Getenv("TIKTOK_UPLOADER_URL"),
 		TikTokUploaderToken:         os.Getenv("TIKTOK_UPLOADER_SERVICE_TOKEN"),

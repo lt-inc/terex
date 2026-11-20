@@ -10,6 +10,7 @@ const TITLES: Record<LLMScope, { title: string; hint: string }> = {
   clips: { title: "Клипы", hint: "gpu-be: выбор хайлайтов и перевод субтитров" },
   stories: { title: "Истории", hint: "story-engine: сценарий, проверка фактов и подбор тем (проверка кадров — своей моделью STORY_MODEL_VISION)" },
   news: { title: "Новости", hint: "news-collector: посты и статьи сайта (эмбеддинги всегда через OpenRouter)" },
+  quedula: { title: "Quedula: AI-редактор видео", hint: "naeb-be: планировщик правок видео (цветокор, эффекты, субтитры по текстовому запросу)" },
 };
 const PROVIDERS: { id: LLMProvider; label: string }[] = [
   { id: "openrouter", label: "OpenRouter" },

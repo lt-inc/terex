@@ -18,6 +18,7 @@ import (
 	"terex/main-be/internal/repository/collector"
 	"terex/main-be/internal/repository/gpuclient"
 	"terex/main-be/internal/repository/postgres"
+	"terex/main-be/internal/repository/quedula"
 	"terex/main-be/internal/repository/storyengine"
 	"terex/main-be/internal/repository/youtube"
 	"terex/main-be/internal/service/assets"
@@ -109,6 +110,9 @@ func run() error {
 	llmSvc := &llmservice.Service{Repo: store, Gateway: gpu.LLMGateway()}
 	if cfg.StoryEngineURL != "" {
 		llmSvc.Stories = storyengine.New(cfg.StoryEngineURL, cfg.StoryEngineToken)
+	}
+	if cfg.QuedulaInternalURL != "" {
+		llmSvc.Quedula = quedula.New(cfg.QuedulaInternalURL)
 	}
 
 	twitchSvc := &twitchservice.Service{Repo: store, Gateway: gpu.IngestGateway(), Gpu: gpu}
