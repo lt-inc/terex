@@ -529,16 +529,9 @@ export const fetchWatermarkPreview = (url: string) =>
     body: JSON.stringify({ url }),
   });
 
-// Telegram channels: the publishing bot must be an admin of the channel with the right to post.
-export const connectTelegram = (account: AccountRecord, chat: string) =>
-  request<AccountRecord>(
-    `/accounts/${account.id}/telegram/connect`,
-    json("POST", { expected_version: account.version, chat }),
-  );
+// Telegram channels: one shared bot, channels are added on "Telegram-каналы".
 export const checkTelegram = (id: number) =>
   request<AccountRecord>(`/accounts/${id}/telegram/check`, { method: "POST" });
-export const disconnectTelegram = (account: AccountRecord) =>
-  request<AccountRecord>(
-    `/accounts/${account.id}/telegram/disconnect`,
-    json("POST", { expected_version: account.version }),
-  );
+// The publication account of a channel from "Telegram-каналы", created on first use.
+export const ensureTelegramDestination = (chat: string) =>
+  request<AccountRecord>(`/accounts/telegram/ensure`, json("POST", { chat }));

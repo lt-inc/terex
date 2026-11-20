@@ -107,3 +107,30 @@ test("every site status has a label and a style", () => {
     assert.ok(news.SITE_STATUS_LABEL[status] && news.SITE_STATUS_STYLE[status], status);
   }
 });
+
+test("YouTube flow destinations reuse the account of a listed Telegram channel", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const ts = require("typescript");
+  const source = ts.transpileModule(fs.readFileSync(path.resolve(__dirname, "..", "src", "lib", "telegram.ts"), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  const lib = {};
+  new Function("exports", source)(lib);
+  const accounts = [
+    { id: 1, platform: "youtube", name: "Main", connection_state: "connected" },
+    { id: 2, platform: "telegram", name: "GTA VI", connection_state: "connected", remote_account_id: "-1001", remote_account_name: "GTA VI Hot news (@GTA6_hot_hub)" },
+    { id: 3, platform: "telegram", name: "Old", connection_state: "connected", remote_account_id: "-1009" },
+  ];
+  const channels = [
+    { id: 10, title: "GTA VI Hot news", chat_id: "@gta6_hot_hub", status: "ok" },
+    { id: 11, title: "IT Hot", chat_id: "@it_hot_hub", status: "ok" },
+    { id: 12, title: "Broken", chat_id: "@broken", status: "error" },
+  ];
+  const opts = lib.flowDestinations(accounts, channels);
+  assert.deepEqual(opts.map((o) => o.value), ["a:1", "a:2", "c:11", "c:12", "a:3"]);
+  assert.equal(opts.find((o) => o.value === "c:11").chat, "@it_hot_hub");
+  assert.equal(opts.find((o) => o.value === "c:12").disabled, true);
+  assert.equal(lib.telegramChannelURL(accounts[1]), "https://t.me/GTA6_hot_hub");
+  assert.equal(lib.telegramChannelURL(accounts[2]), "https://t.me/c/9");
+});

@@ -57,7 +57,7 @@ func (s *Service) send(ctx context.Context, p domain.Post) {
 		fail("Telegram channel not found", nil)
 		return
 	}
-	token, err := s.sealer.Open(ch.TokenEnc)
+	token, err := s.channelToken(ch)
 	if err != nil {
 		fail(err.Error(), nil)
 		return
@@ -97,9 +97,17 @@ func (s *Service) send(ctx context.Context, p domain.Post) {
 
 func (s *Service) channelToken(ch domain.Channel) (string, error) {
 	if len(ch.TokenEnc) == 0 {
-		return "", fmt.Errorf("%w: the channel has no bot token", domain.ErrInvalid)
+		if s.defaultBot != "" {
+			return s.defaultBot, nil
+		}
+		return "", fmt.Errorf("%w: the channel has no bot token and TELEGRAM_BOT_TOKEN is not set", domain.ErrInvalid)
 	}
-	return s.sealer.Open(ch.TokenEnc)
+	stored, err := s.sealer.Open(ch.TokenEnc)
+	if s.defaultBot != "" && (err != nil || telegram.BotID(stored) == telegram.BotID(s.defaultBot)) {
+		// the shared bot (possibly with a rotated token), or a token we can no longer decrypt
+		return s.defaultBot, nil
+	}
+	return stored, err
 }
 
 // deliver sends the post: a photo with the text as caption when it fits (1024 characters), otherwise

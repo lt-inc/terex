@@ -11,78 +11,91 @@ import (
 	w "terex/proto/workflow"
 )
 
-type fakeAccounts struct {
+// accounts holds at most one account, enough for these cases.
+type accounts struct {
 	domain.AccountRepo
-	a domain.Account
+	a       domain.Account
+	created int
 }
 
-func (f *fakeAccounts) GetAccount(context.Context, int64) (domain.Account, error) { return f.a, nil }
+func (f *accounts) GetAccount(context.Context, int64) (domain.Account, error) { return f.a, nil }
+func (f *accounts) ListAccounts(context.Context) ([]domain.Account, error) {
+	if f.a.ID == 0 {
+		return nil, nil
+	}
+	return []domain.Account{f.a}, nil
+}
+func (f *accounts) CreateAccount(_ context.Context, a domain.Account) (domain.Account, error) {
+	f.created++
+	a.ID, a.ConnectionVersion = 7, 1
+	f.a = a
+	return a, nil
+}
 
-type fakeRepo struct {
-	acc         *fakeAccounts
+type repo struct {
+	acc         *accounts
 	state, chat string
 	ref         map[string]string
 }
 
-func (r *fakeRepo) SetAccountConnection(_ context.Context, _ int64, state, remote string, ref json.RawMessage, _ []string, _ *time.Time, _ string) error {
+func (r *repo) SetAccountConnection(_ context.Context, _ int64, state, remote string, ref json.RawMessage, _ []string, _ *time.Time, _ string) error {
 	r.state, r.chat = state, remote
 	_ = json.Unmarshal(ref, &r.ref)
 	r.acc.a.ConnectionState, r.acc.a.RemoteAccountID = state, &remote
-	r.acc.a.ConnectionVersion++
 	return nil
 }
 
-type fakeGateway struct{ chat w.TelegramChat }
+type gateway struct{ chat w.TelegramChat }
 
-func (g fakeGateway) TelegramChat(context.Context, *w.TelegramChatRequest) (*w.TelegramChat, error) {
+func (g gateway) TelegramChat(context.Context, *w.TelegramChatRequest) (*w.TelegramChat, error) {
 	c := g.chat
 	return &c, nil
 }
 
-func setup(chat w.TelegramChat, bound string) (*Service, *fakeRepo) {
-	acc := &fakeAccounts{a: domain.Account{ID: 1, Platform: Platform, ConnectionVersion: 1}}
+func setup(chat w.TelegramChat, bound string) (*Service, *accounts, *repo) {
+	acc := &accounts{}
 	if bound != "" {
-		acc.a.RemoteAccountID = &bound
+		acc.a = domain.Account{ID: 7, Platform: Platform, ConnectionVersion: 1, RemoteAccountID: &bound}
 	}
-	repo := &fakeRepo{acc: acc}
-	return &Service{Accounts: acc, Repo: repo, Gateway: fakeGateway{chat}}, repo
+	r := &repo{acc: acc}
+	return &Service{Accounts: acc, Repo: r, Gateway: gateway{chat}}, acc, r
 }
 
-func TestConnectBindsChannel(t *testing.T) {
-	s, repo := setup(w.TelegramChat{Configured: true, ID: "-1001", Title: "Мемы", Username: "memes", CanPost: true}, "")
-	if _, err := s.Connect(context.Background(), 1, 1, "@memes"); err != nil {
-		t.Fatal(err)
+func TestEnsureCreatesOnceThenReuses(t *testing.T) {
+	s, acc, r := setup(w.TelegramChat{Configured: true, ID: "-1001", Title: "GTA VI Hot news", Username: "gta6_hot_hub", CanPost: true}, "")
+	for i := 0; i < 2; i++ {
+		a, err := s.Ensure(context.Background(), "@gta6_hot_hub")
+		if err != nil || a.ID != 7 {
+			t.Fatalf("ensure #%d: %+v %v", i, a, err)
+		}
 	}
-	if repo.state != "connected" || repo.chat != "-1001" || repo.ref["display_name"] != "Мемы (@memes)" || repo.ref["object"] != "-1001" {
-		t.Fatalf("saved %q %q %v", repo.state, repo.chat, repo.ref)
+	if acc.created != 1 || r.state != "connected" || r.chat != "-1001" || *acc.a.URL != "https://t.me/gta6_hot_hub" ||
+		r.ref["display_name"] != "GTA VI Hot news (@gta6_hot_hub)" || r.ref["object"] != "-1001" {
+		t.Fatalf("created=%d state=%q chat=%q ref=%v", acc.created, r.state, r.chat, r.ref)
 	}
 }
 
-func TestConnectRejects(t *testing.T) {
-	for name, tc := range map[string]struct {
-		chat  w.TelegramChat
-		bound string
-		want  error
-	}{
-		"no rights, new account":   {w.TelegramChat{Configured: true, ID: "-1001", Problem: "not admin"}, "", domain.ErrInvalid},
-		"unreadable username":      {w.TelegramChat{Configured: true, ID: "@memes", Problem: "not visible"}, "-1001", domain.ErrInvalid},
-		"bad input":                {w.TelegramChat{Configured: true, Problem: "not a channel link"}, "-1001", domain.ErrInvalid},
-		"another channel":          {w.TelegramChat{Configured: true, ID: "-1002", CanPost: true}, "-1001", domain.ErrConflict},
-		"bot token not configured": {w.TelegramChat{Problem: "no token"}, "", domain.ErrInvalid},
+func TestEnsureRejectsChannelsTheBotCannotPostTo(t *testing.T) {
+	for name, chat := range map[string]w.TelegramChat{
+		"not admin":          {Configured: true, ID: "-1001", Problem: "not admin"},
+		"unreadable channel": {Configured: true, ID: "@memes", Problem: "not visible"},
+		"bad input":          {Configured: true, Problem: "not a channel link"},
+		"no shared bot":      {Problem: "no token"},
 	} {
-		s, repo := setup(tc.chat, tc.bound)
-		if _, err := s.Connect(context.Background(), 1, 1, "x"); !errors.Is(err, tc.want) || repo.state != "" {
-			t.Errorf("%s: err=%v saved=%q", name, err, repo.state)
+		s, acc, r := setup(chat, "")
+		if _, err := s.Ensure(context.Background(), "x"); !errors.Is(err, domain.ErrInvalid) || acc.created != 0 || r.state != "" {
+			t.Errorf("%s: err=%v created=%d saved=%q", name, err, acc.created, r.state)
 		}
 	}
 }
 
-func TestCheckMarksLostRights(t *testing.T) {
-	s, repo := setup(w.TelegramChat{Configured: true, ID: "-1001", Problem: "bot was removed"}, "-1001")
-	if _, err := s.Check(context.Background(), 1); err != nil {
-		t.Fatal(err)
+func TestCheck(t *testing.T) {
+	s, _, r := setup(w.TelegramChat{Configured: true, ID: "-1001", Problem: "bot was removed"}, "-1001")
+	if _, err := s.Check(context.Background(), 7); err != nil || r.state != "needs_reauth" || r.chat != "-1001" {
+		t.Fatalf("lost rights: %v %q %q", err, r.state, r.chat)
 	}
-	if repo.state != "needs_reauth" || repo.chat != "-1001" {
-		t.Fatalf("saved %q %q", repo.state, repo.chat)
+	s, _, r = setup(w.TelegramChat{Configured: true, ID: "-1002", CanPost: true}, "-1001")
+	if _, err := s.Check(context.Background(), 7); !errors.Is(err, domain.ErrConflict) || r.state != "" {
+		t.Fatalf("another channel: %v %q", err, r.state)
 	}
 }

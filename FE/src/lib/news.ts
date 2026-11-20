@@ -39,7 +39,7 @@ export const testNewsSource = (source: Partial<NewsSource>) => request<NewsFeedP
 export const fetchNewsSourceNow = (id: number) => request<{ new_articles: number }>(`${base}/sources/${id}/fetch`, json("POST", {}));
 
 export const fetchNewsChannels = (signal?: AbortSignal) => request<NewsChannel[]>(`${base}/channels`, { signal });
-export const createNewsChannel = (input: { title: string; chat_id: string; bot_token: string }) =>
+export const createNewsChannel = (input: { title: string; chat_id: string; bot_token?: string }) =>
   request<NewsChannel>(`${base}/channels`, json("POST", input));
 export const updateNewsChannel = (id: number, patch: { title?: string; chat_id?: string; bot_token?: string }) =>
   request<NewsChannel>(`${base}/channels/${id}`, json("PATCH", patch));

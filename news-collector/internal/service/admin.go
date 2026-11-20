@@ -168,8 +168,8 @@ func (s *Service) SaveChannel(ctx context.Context, c domain.Channel) (domain.Cha
 			return c, fmt.Errorf("%w: %s", domain.ErrConflict, err)
 		}
 		c.TokenEnc = enc
-	} else if c.ID == 0 {
-		return c, invalid("bot token is required")
+	} else if c.ID == 0 && s.defaultBot == "" {
+		return c, invalid("bot token is required (or set TELEGRAM_BOT_TOKEN for the shared bot)")
 	}
 	if c.ID == 0 {
 		created, err := s.store.CreateChannel(ctx, c)

@@ -1,9 +1,12 @@
 "use client";
 import { useEffect, useState } from "react";
-import { fetchAccountsList, fetchBackgrounds, fetchBanners } from "@/lib/api";
+import { ensureTelegramDestination, fetchAccountsList, fetchBackgrounds, fetchBanners } from "@/lib/api";
+import { fetchNewsChannels } from "@/lib/news";
+import { flowDestinations } from "@/lib/telegram";
 import { DEFAULT_YT_CONFIG, validateSlots } from "@/lib/youtube";
 import WatermarkField from "@/components/watermark/WatermarkField";
 import type { AccountRecord } from "@/types";
+import type { NewsChannel } from "@/types/news";
 import type { YTFlowConfig } from "@/types/youtube";
 
 const input = "w-full rounded-lg border border-slate-600 bg-slate-700 px-3 py-2 text-sm";
@@ -30,6 +33,7 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
   const [draft, setDraft] = useState<FlowDraft>(initial ?? { name: "", account_id: 0, config: DEFAULT_YT_CONFIG });
   const [slots, setSlots] = useState((initial?.config.slots ?? DEFAULT_YT_CONFIG.slots).join(" "));
   const [accounts, setAccounts] = useState<AccountRecord[]>([]);
+  const [channels, setChannels] = useState<NewsChannel[]>([]);
   const [backgrounds, setBackgrounds] = useState<string[]>([]);
   const [banners, setBanners] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -45,7 +49,16 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
     void fetchAccountsList()
       .then((list) => setAccounts((list ?? []).filter((a) => a.platform === "youtube" || a.platform === "telegram")))
       .catch((e) => setError(msg(e)));
+    // Telegram destinations are the channels of "Telegram-каналы"; without news-collector only YouTube is offered.
+    void fetchNewsChannels()
+      .then((list) => setChannels(list ?? []))
+      .catch(() => setChannels([]));
   }, []);
+  const destinations = flowDestinations(accounts, channels);
+  const [destination, setDestination] = useState(initial?.account_id ? `a:${initial.account_id}` : "");
+  useEffect(() => {
+    if (initial?.account_id) setDestination(`a:${initial.account_id}`);
+  }, [initial]);
   useEffect(() => {
     void Promise.all([fetchBackgrounds(), fetchBanners()])
       .then(([bg, bn]) => {
@@ -62,12 +75,15 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
   async function submit() {
     const parsed = validateSlots(slots);
     if (!draft.name.trim()) return setError("Укажите название потока.");
-    if (!draft.account_id) return setError("Выберите канал (YouTube или Telegram), на который заливаем.");
+    const target = destinations.find((o) => o.value === destination);
+    if (!target) return setError("Выберите канал (YouTube или Telegram), на который заливаем.");
     if (parsed.error) return setError(parsed.error);
     if (cfg.watermark?.mode === "manual" && !cfg.watermark.regions?.length) return setError("Выделите хотя бы одну область блюра или переключите блюр на автоопределение.");
     setError("");
     try {
-      await onSave({ ...draft, config: { ...cfg, slots: parsed.slots } });
+      // a channel from "Telegram-каналы" gets its publication account on first use
+      const accountID = target.chat ? (await ensureTelegramDestination(target.chat)).id : Number(target.value.slice(2));
+      await onSave({ ...draft, account_id: accountID, config: { ...cfg, slots: parsed.slots } });
     } catch (e) {
       setError(msg(e));
     }
@@ -79,12 +95,12 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
         <Field label="Название">
           <input className={input} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={80} />
         </Field>
-        <Field label="Заливаем на канал" hint="YouTube-канал или Telegram-канал. Лимит публикаций в день считается для каждого канала отдельно; у YouTube-канала он общий с Twitch-потоками.">
-          <select className={input} value={draft.account_id} onChange={(e) => setDraft({ ...draft, account_id: Number(e.target.value) })}>
-            <option value={0}>— выберите —</option>
-            {accounts.map((a) => (
-              <option key={a.id} value={a.id} disabled={a.connection_state !== "connected"}>
-                {a.platform === "telegram" ? "Telegram · " : "YouTube · "}{a.remote_account_name || a.name}{a.connection_state !== "connected" ? " (не подключён)" : ""}
+        <Field label="Заливаем на канал" hint="YouTube-канал или Telegram-канал из вкладки «Новости → Telegram-каналы». Лимит публикаций в день считается для каждого канала отдельно; у YouTube-канала он общий с Twitch-потоками.">
+          <select className={input} value={destination} onChange={(e) => setDestination(e.target.value)}>
+            <option value="">— выберите —</option>
+            {destinations.map((o) => (
+              <option key={o.value} value={o.value} disabled={o.disabled}>
+                {o.label}
               </option>
             ))}
           </select>

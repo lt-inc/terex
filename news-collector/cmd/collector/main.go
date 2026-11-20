@@ -122,6 +122,7 @@ func main() {
 		chat,
 		telegram.New(os.Getenv("TELEGRAM_API_BASE")),
 		sealer, log).
+		WithDefaultBot(os.Getenv("TELEGRAM_BOT_TOKEN")).
 		WithImages([]images.Searcher{
 			images.NewPixabay(os.Getenv("PIXABAY_API_KEY"), os.Getenv("PIXABAY_API_BASE")),
 			images.NewPexels(os.Getenv("PEXELS_API_KEY"), os.Getenv("PEXELS_API_BASE")),
@@ -143,7 +144,7 @@ func main() {
 		defer done()
 		_ = server.Shutdown(stop)
 	}()
-	log.Info("news collector started", "http", server.Addr, "llm_provider", chat.Provider, "llm_ready", chat.Ready(), "stock_photos", os.Getenv("PIXABAY_API_KEY") != "" || os.Getenv("PEXELS_API_KEY") != "", "secret_key_ready", sealer != nil, "tick", cfg.TickInterval.String())
+	log.Info("news collector started", "http", server.Addr, "llm_provider", chat.Provider, "llm_ready", chat.Ready(), "stock_photos", os.Getenv("PIXABAY_API_KEY") != "" || os.Getenv("PEXELS_API_KEY") != "", "secret_key_ready", sealer != nil, "shared_bot_ready", os.Getenv("TELEGRAM_BOT_TOKEN") != "", "tick", cfg.TickInterval.String())
 	if err = server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fatal(log, "http server failed")
 	}

@@ -188,6 +188,7 @@ export interface NewsStatus {
   llm_provider?: string;
   stock_ready: boolean;
   secret_key_ready: boolean;
+  shared_bot_ready?: boolean;
   flows: number;
   enabled_flows: number;
   sources: number;

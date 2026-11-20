@@ -167,7 +167,8 @@ func (a *API) Router() http.Handler {
 		r.Delete("/accounts/{id}", a.deleteAccount)
 		r.Get("/accounts/{id}/{kind:clips|scheduled|published}", a.accountPublications)
 		if a.Telegram != nil {
-			r.Post("/accounts/{id}/telegram/{action:connect|check|disconnect}", a.telegramConnection)
+			r.Post("/accounts/telegram/ensure", a.telegramEnsure)
+			r.Post("/accounts/{id}/telegram/check", a.telegramCheck)
 		}
 
 		// banners / backgrounds

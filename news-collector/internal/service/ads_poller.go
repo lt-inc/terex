@@ -91,10 +91,7 @@ func (s *Service) syncAdBots(ctx context.Context, bots *adBots) {
 	refs := map[string]int64{}
 	for _, ch := range chs {
 		refs[strings.ToLower(ch.ChatID)] = ch.ID
-		if len(ch.TokenEnc) == 0 {
-			continue
-		}
-		token, err := s.sealer.Open(ch.TokenEnc)
+		token, err := s.channelToken(ch)
 		if err != nil {
 			continue
 		}
