@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import FlowForm from "@/components/youtube/FlowForm";
 import YouTubeNav from "@/components/youtube/YouTubeNav";
 import { relativeTime } from "@/lib/news-flow";
-import { addYTSource, deleteYTSource, fetchYTCandidates, fetchYTFlow, skipYTCandidate, STATE_LABEL, updateYTFlow } from "@/lib/youtube";
+import { addYTSource, deleteYTSource, fetchYTCandidates, fetchYTFlow, skipYTCandidate, sourceURL, STATE_LABEL, updateYTFlow } from "@/lib/youtube";
 import type { YTCandidate, YTCandidateState, YTFlow } from "@/types/youtube";
 
 const input = "rounded-lg border border-slate-600 bg-slate-700 px-3 py-2 text-sm";
@@ -76,7 +76,9 @@ export default function EditYouTubeFlowPage() {
           {flow.sources.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-3 rounded-lg bg-slate-900/40 px-3 py-2">
               <span className="rounded bg-slate-700 px-2 py-0.5 text-xs">{s.kind === "channel" ? "канал" : "поиск"}</span>
-              <span className="flex-1 break-all">{s.title || s.value}</span>
+              <a className="flex-1 break-all text-indigo-300 hover:underline" href={sourceURL(s)} target="_blank" rel="noopener noreferrer" title={s.value}>
+                {s.title || s.value}
+              </a>
               {s.kind === "search" && (s.params.region_code || s.params.language) && <span className="text-xs text-slate-400">{s.params.region_code} {s.params.language}</span>}
               <span className="text-xs text-slate-400">обход: {relativeTime(s.last_scan_at)}</span>
               {s.last_error && <span className="text-xs text-amber-300">{s.last_error}</span>}

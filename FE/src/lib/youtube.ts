@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { YTCandidate, YTCandidateState, YTFlow, YTFlowConfig, YTQuota } from "@/types/youtube";
+import type { YTCandidate, YTCandidateState, YTFlow, YTFlowConfig, YTQuota, YTSource } from "@/types/youtube";
 
 function json(method: string, data: unknown): RequestInit {
   return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) };
@@ -65,4 +65,11 @@ export function validateSlots(text: string): { slots: string[]; error?: string }
   const slots = text.split(/[\s,;]+/).filter(Boolean);
   const bad = slots.find((s) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(s));
   return bad ? { slots, error: `Окно «${bad}» должно выглядеть как 09:00` } : { slots };
+}
+
+/** Where a flow source leads: the channel page for a channel, YouTube search for a query. */
+export function sourceURL(s: Pick<YTSource, "kind" | "value">): string {
+  return s.kind === "channel"
+    ? `https://www.youtube.com/channel/${encodeURIComponent(s.value)}`
+    : `https://www.youtube.com/results?search_query=${encodeURIComponent(s.value)}`;
 }

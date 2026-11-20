@@ -77,7 +77,7 @@ export default function YouTubeFlowsPage() {
             <div className="flex items-start gap-3">
               <div className="flex-1">
                 <h2 className="font-medium">{f.name}</h2>
-                <p className="text-xs text-slate-400">на канал {f.account_name || "—"}</p>
+                <p className="text-xs text-slate-400">на {f.platform === "telegram" ? "Telegram-канал" : "YouTube-канал"} {f.account_name || "—"}</p>
               </div>
               <div className="w-40 shrink-0">
                 <Toggle label={f.enabled ? "Включён" : "Выключен"} checked={f.enabled} disabled={busy === f.id}

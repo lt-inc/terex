@@ -6,6 +6,7 @@ const PLATFORMS = [
   { value: "youtube", label: "YouTube" },
   { value: "tiktok", label: "TikTok" },
   { value: "instagram", label: "Instagram" },
+  { value: "telegram", label: "Telegram" },
 ];
 
 interface AccountCardProps {
@@ -79,7 +80,7 @@ export default function AccountCard({
       {/* Auth file */}
       <div className="flex flex-col gap-2">
         <p className="text-xs text-slate-400">
-          {card.platform === "tiktok" ? "Save the account, then get a connection code on Accounts. Sign in to TikTok in Chrome or Edge and send the session using the Terex extension." : "Save the account, then use Connect with Google on the Accounts page."}
+          {card.platform === "tiktok" ? "Save the account, then get a connection code on Accounts. Sign in to TikTok in Chrome or Edge and send the session using the Terex extension." : card.platform === "telegram" ? "Add the Terex bot to the channel as an administrator with the “Post messages” right, save the account, then connect the channel on the Accounts page." : "Save the account, then use Connect with Google on the Accounts page."}
         </p>
       </div>
 

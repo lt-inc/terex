@@ -182,7 +182,7 @@ export default function DirectPublishDialog({
 
   const account = accounts?.find((a) => String(a.id) === accountID);
   const platform =
-    account?.platform === "youtube" || account?.platform === "tiktok"
+    account?.platform === "youtube" || account?.platform === "tiktok" || account?.platform === "telegram"
       ? account.platform
       : null;
   const visibilityChoices = visibilityOptions(platform ?? "youtube");
@@ -190,8 +190,8 @@ export default function DirectPublishDialog({
     (o) => o.value === visibility,
   );
   useEffect(() => {
-    if (!visibilityAllowed) setVisibility("private");
-  }, [visibilityAllowed]);
+    if (!visibilityAllowed) setVisibility(platform === "telegram" ? "public" : "private");
+  }, [visibilityAllowed, platform]);
 
   const reviewKey =
     options && mediaKind ? `${options.revision_id}:${mediaKind}` : "";
@@ -507,7 +507,7 @@ export default function DirectPublishDialog({
                       {(accounts ?? [])
                         .filter(
                           (a) =>
-                            a.platform === "youtube" || a.platform === "tiktok",
+                            a.platform === "youtube" || a.platform === "tiktok" || a.platform === "telegram",
                         )
                         .map((a) => {
                           const state = accountReadiness(a);

@@ -93,3 +93,6 @@ func (c *Client) DeleteObject(ctx context.Context, bucket, object string) error 
 }
 
 func (c *Client) ResetGateway() workflow.ResetGateway { return workflow.NewResetGatewayClient(c.conn) }
+func (c *Client) TelegramGateway() workflow.TelegramGateway {
+	return workflow.NewTelegramGatewayClient(c.conn)
+}

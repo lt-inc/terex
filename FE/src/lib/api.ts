@@ -528,3 +528,17 @@ export const fetchWatermarkPreview = (url: string) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url }),
   });
+
+// Telegram channels: the publishing bot must be an admin of the channel with the right to post.
+export const connectTelegram = (account: AccountRecord, chat: string) =>
+  request<AccountRecord>(
+    `/accounts/${account.id}/telegram/connect`,
+    json("POST", { expected_version: account.version, chat }),
+  );
+export const checkTelegram = (id: number) =>
+  request<AccountRecord>(`/accounts/${id}/telegram/check`, { method: "POST" });
+export const disconnectTelegram = (account: AccountRecord) =>
+  request<AccountRecord>(
+    `/accounts/${account.id}/telegram/disconnect`,
+    json("POST", { expected_version: account.version }),
+  );

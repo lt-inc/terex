@@ -115,7 +115,7 @@ Tests: `cd story-engine && GOWORK=off go test ./...`, `cd tts && python -m pytes
 | Area | Endpoints |
 |------|-----------|
 | Jobs | `GET/POST /jobs`, `PATCH/DELETE /jobs/{id}`, `PATCH/DELETE /sub_jobs/{id}` |
-| Accounts | `GET /accounts` (names per platform), `GET /accounts/list`, `POST /accounts/create` (multipart, `auth_file`), `PATCH/DELETE /accounts/{id}`, `GET /accounts/{id}/clips\|scheduled\|published` |
+| Accounts | `GET /accounts` (names per platform), `GET /accounts/list`, `POST /accounts/create` (multipart, `auth_file`), `PATCH/DELETE /accounts/{id}`, `GET /accounts/{id}/clips\|scheduled\|published`, `POST /accounts/{id}/telegram/connect\|check\|disconnect` (Telegram channels) |
 | Banners / backgrounds | `GET /{banners\|backgrounds}` (names), `/list` (with `preview_url`), `POST /presign` → `{url,bucket,object}`, `POST /` register after the browser PUT, `POST /backgrounds/import` `{name,note,url}` (gpu-be downloads a YouTube video ≤1080p via yt-dlp, then registers it), `PATCH/DELETE /{id}` |
 | Channels | `GET/POST /channels`, `PATCH/DELETE /channels/{id}` (`approve_mode`, `enabled`, `spec` = job template) |
 | Clips | `GET /clips?approval=pending\|approved\|rejected`, `POST /clips/{id}/approve\|reject` |
@@ -152,6 +152,7 @@ Publish time of a clip = `sub_job.publish_datetime` (or approval time) + `clip.i
 | `YTDLP_PROXY`, `YTDLP_COOKIES_FILE`, `YTDLP_JS_RUNTIME` | gpu-be | empty ×3. Proxy URL for yt-dlp only (`--proxy`, may hold credentials; a residential one gets past the bot check that datacenter IPs hit; empty = the process `HTTPS_PROXY`). Cookies.txt of a logged-in YouTube session (copied per run, so a read-only secret mount is fine; a missing file = no cookies, with a warning) for "Sign in to confirm you're not a bot"; JS runtime name (`node`, `deno`) for yt-dlp's YouTube extraction |
 | `CLIP_MIN_SEC`, `CLIP_MAX_SEC`, `MAX_CLIPS`, `PROMPT_TAGS`, `YAMNET_CMD` | gpu-be | `15`, `180`, `12`, `energy:high,energy:spike,laugh,shout,gasp,music,fast,pause_before`, `python3 /opt/terex/yamnet.py` |
 | `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `LOG_FORMAT`, `LOG_LEVEL` | both | service name, empty (off), `text`, `info` |
+| `TELEGRAM_BOT_TOKEN` (secret), `TELEGRAM_API_URL`, `TELEGRAM_MAX_UPLOAD_MB` | gpu-be | empty = Telegram publishing off, `https://api.telegram.org`, `50` |
 | `BACKEND_URL` | FE | `http://localhost:8000` |
 | `GPU_GRPC_ADDR`, `STATS_INTERVAL`, `MAX_VIDEOS_PER_CHANNEL`, `FULL_RESOLUTION_DAYS` | stats-collector | `gpu-be:9090`, `1h`, `200`, `14` |
 | `YT_FLOWS_INTERVAL`, `YT_RSS_INTERVAL`, `YT_QUOTA_DAILY`, `YT_QUOTA_RESERVE_PUBLISH`, `YT_QUOTA_RESERVE_STATS` | main-be | `1m`, `10m`, `10000`, `5000`, `1000` |
@@ -185,6 +186,7 @@ not here.
 ## Known gaps / TODO
 
 - YouTube publishing uses the PostgreSQL workflow coordinator, confirmed outbox and dedicated GPU workers. See `docs/PUBLISHING.ru.md` for OAuth setup, recovery and provider extension. TikTok/Instagram adapters remain future work.
+- Telegram channels are a publication provider of the same GPU publish worker (one bot, token only in gpu-be; account = channel, destination key `telegram:<chat id>`); YouTube flows may target them. See `docs/TELEGRAM-PUBLISHING.ru.md`. Twitch-flow destinations do not offer Telegram yet.
 - k8s manifests and wiki in `docs/` still describe the old Python BE and need updating when deploying the new stack (readiness probe → `GET /healthz`, new env vars, gpu-be runs on the GPU host).
 - Chunked highlights cannot produce a clip that spans a chunk boundary.
 - Renderer processes the whole video before cutting (as the old pipeline did); cutting first would save GPU time for highlights mode but breaks subtitle timing.

@@ -11,6 +11,7 @@ import (
 
 	"terex/gpu-be/internal/domain"
 	"terex/gpu-be/internal/repository/credentials"
+	"terex/gpu-be/internal/repository/telegram"
 	"terex/gpu-be/internal/repository/youtube"
 	"terex/gpu-be/internal/service/googleauth"
 	"terex/gpu-be/internal/service/mediatmp"
@@ -27,6 +28,7 @@ type Worker struct {
 	Now              func() time.Time
 	Provider         func(youtube.TokenSource) *youtube.Client
 	ProviderFactory  func(string, youtube.TokenSource) (domain.PublishingProvider, error)
+	Telegram         *telegram.Client // Bot API client for provider "telegram"; nil = not configured
 	RenewInterval    time.Duration
 	Resources        domain.MediaResources
 }
@@ -133,6 +135,17 @@ func (w *Worker) Handle(ctx context.Context, cmd workflow.Command) error {
 		failure.Retryable = false
 		failure.ReconnectRequired = true
 	}
+	var pe domain.ProviderError
+	if errors.As(err, &pe) {
+		failure.Retryable = pe.Retryable()
+		if !failure.Retryable {
+			failure.State = "blocked"
+		}
+		failure.ReconnectRequired = pe.ReconnectRequired()
+		if d := pe.RetryAfterDuration(); d > 0 {
+			failure.RetryAfterSeconds = int(d.Seconds())
+		}
+	}
 	var api *youtube.APIError
 	if errors.As(err, &api) {
 		failure.Retryable = api.Retryable()
@@ -169,13 +182,13 @@ func (w *Worker) execute(ctx context.Context, q workflow.LeaseRequest, p *workfl
 		now = time.Now
 	}
 	visibility := p.Visibility
-	if visibility == "" {
+	if visibility == "" || p.Provider == "telegram" { // a channel post has no visibility settings
 		visibility = "public"
 	}
 	if visibility != "public" && visibility != "private" && visibility != "unlisted" {
 		return domain.ErrUnsupported
 	}
-	if p.Provider != "youtube" && w.ProviderFactory == nil {
+	if p.Provider != "youtube" && p.Provider != "telegram" && w.ProviderFactory == nil {
 		return domain.ErrUnsupported
 	}
 	if now().Before(p.PublishAt) {
@@ -214,7 +227,12 @@ func (w *Worker) execute(ctx context.Context, q workflow.LeaseRequest, p *workfl
 		return w.Auth.AccessToken(ctx, id)
 	}
 	var provider domain.PublishingProvider
-	if w.ProviderFactory != nil {
+	if p.Provider == "telegram" {
+		if !w.Telegram.Configured() {
+			return &telegram.APIError{Status: 401, Description: "TELEGRAM_BOT_TOKEN is not configured on gpu-be"}
+		}
+		provider = w.Telegram.Publisher(p.RemoteAccountID)
+	} else if w.ProviderFactory != nil {
 		provider, err = w.ProviderFactory(p.Provider, token)
 		if err != nil {
 			return err
@@ -226,7 +244,7 @@ func (w *Worker) execute(ctx context.Context, q workflow.LeaseRequest, p *workfl
 		}
 		provider = newProvider(token)
 	}
-	metadata := domain.PublicationMetadata{Title: p.Metadata.Title, Description: p.Metadata.Description, Tags: p.Metadata.Hashtags, CategoryID: p.Metadata.CategoryID, MadeForKids: p.Metadata.MadeForKids, ContainsSyntheticMedia: p.Metadata.ContainsSyntheticMedia}
+	metadata := domain.PublicationMetadata{Title: p.Metadata.Title, Description: p.Metadata.Description, Tags: p.Metadata.Hashtags, CategoryID: p.Metadata.CategoryID, MadeForKids: p.Metadata.MadeForKids, ContainsSyntheticMedia: p.Metadata.ContainsSyntheticMedia, Caption: p.Metadata.Caption}
 	if err = provider.Validate(metadata); err != nil {
 		return &youtube.APIError{Status: 400, Reason: err.Error()}
 	}
@@ -350,6 +368,8 @@ func (w *Worker) execute(ctx context.Context, q workflow.LeaseRequest, p *workfl
 					cp.RemoteID = s.VideoID
 					if p.Provider == "youtube" {
 						cp.RemoteURL = "https://www.youtube.com/watch?v=" + s.VideoID
+					} else if l, ok := provider.(domain.RemoteLinker); ok {
+						cp.RemoteURL = l.RemoteURL(s.VideoID)
 					}
 					t := now()
 					cp.UploadCompletedAt = &t
@@ -364,6 +384,15 @@ func (w *Worker) execute(ctx context.Context, q workflow.LeaseRequest, p *workfl
 			// created a completed video. Start a new private upload and persist it first.
 			if err = prepare(); err == nil {
 				err = transfer()
+			}
+		}
+		var undelivered domain.UndeliveredError
+		if err != nil && errors.As(err, &undelivered) && undelivered.NotDelivered() && cp.FinalRequestStarted {
+			// The provider answered with a definitive rejection: nothing exists remotely,
+			// so the next attempt may send again instead of waiting for an operator.
+			cp.FinalRequestStarted, cp.SessionURI, cp.ConfirmedBytes = false, "", 0
+			if e := persist(); e != nil {
+				return e
 			}
 		}
 		if err != nil {

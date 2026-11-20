@@ -26,6 +26,7 @@ import (
 	"terex/gpu-be/internal/repository/llmcontrol"
 	"terex/gpu-be/internal/repository/mediaguard"
 	"terex/gpu-be/internal/repository/minio"
+	"terex/gpu-be/internal/repository/telegram"
 	"terex/gpu-be/internal/repository/whisper"
 	"terex/gpu-be/internal/repository/ytdlp"
 	"terex/gpu-be/internal/service/candidate"
@@ -41,6 +42,7 @@ import (
 	"terex/gpu-be/internal/service/resetgate"
 	"terex/gpu-be/internal/service/storagecleanup"
 	"terex/gpu-be/internal/service/storagegw"
+	"terex/gpu-be/internal/service/telegramgateway"
 	"terex/gpu-be/internal/service/workflowgateway"
 	tamqp "terex/gpu-be/internal/transport/amqp"
 	tgrpc "terex/gpu-be/internal/transport/grpc"
@@ -110,6 +112,7 @@ func run() error {
 	rep := &reporter.Reporter{State: state, Broker: br}
 	gw := &storagegw.Service{Store: store}
 	auth := googleauth.New(&credentialrepo.Repository{Store: store}, cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleRedirectURL)
+	tg := telegram.New(cfg.TelegramBotToken, cfg.TelegramAPIURL, int64(cfg.TelegramMaxUploadMB)<<20)
 	coordConn, err := grpc.NewClient(cfg.CoordinatorAddr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		return err
@@ -139,7 +142,7 @@ func run() error {
 			Limits: domain.ClipLimits{MinSec: cfg.ClipMinSec, MaxSec: cfg.ClipMaxSec, MaxClips: cfg.MaxClips}, PromptTags: cfg.PromptTags, Broker: br, Rep: rep, TmpDir: cfg.TmpDir, Resources: resources},
 		Renderer:         rendererSvc,
 		Publisher:        &publisher.Service{Pub: publisher.Manual{}, Broker: br},
-		Publication:      &publishworker.Worker{Coordinator: coord, Store: store, Auth: auth, TmpDir: cfg.TmpDir, WorkerID: workerID + "-publish", Resources: resources},
+		Publication:      &publishworker.Worker{Coordinator: coord, Store: store, Auth: auth, TmpDir: cfg.TmpDir, WorkerID: workerID + "-publish", Resources: resources, Telegram: tg},
 		RenderRevision:   &renderworker.Worker{Coordinator: coord, Renderer: rendererSvc, WorkerID: workerID + "-render", Reset: resetGate},
 		PublisherWorkers: cfg.PublisherWorkers, RenderRevisionWorkers: cfg.RenderRevisionWorkers,
 	}
@@ -153,6 +156,7 @@ func run() error {
 	workflow.RegisterGatewayServer(gs, &workflowgateway.Service{Auth: auth, Store: store, Media: media, Backgrounds: downloader, Previews: downloader, TmpDir: cfg.TmpDir, Resources: resources})
 	workflow.RegisterIngestGatewayServer(gs, &ingestgateway.Service{Store: store, Media: media, TmpDir: cfg.TmpDir, Reset: resetGate, Resources: resources})
 	workflow.RegisterResetGatewayServer(gs, resetGate)
+	workflow.RegisterTelegramGatewayServer(gs, &telegramgateway.Service{Client: tg})
 	workflow.RegisterStorageGatewayServer(gs, &storagecleanup.Service{Store: store})
 	workflow.RegisterLLMGatewayServer(gs, &llmstatus.Service{Keys: llmClient.Keys, Defaults: llmClient.Defaults})
 	go func() { _ = gs.Serve(lis) }()

@@ -13,6 +13,7 @@ import {
 } from "@/lib/api";
 import type { AccountRecord, OutData } from "@/types";
 import TikTokConnectionPanel from "./TikTokConnectionPanel";
+import TelegramConnectionPanel from "./TelegramConnectionPanel";
 
 interface AccountRecordCardProps {
   record: AccountRecord;
@@ -26,11 +27,13 @@ const PLATFORMS = [
   { value: "youtube", label: "YouTube" },
   { value: "tiktok", label: "TikTok" },
   { value: "instagram", label: "Instagram" },
+  { value: "telegram", label: "Telegram" },
 ];
 const PLATFORM_COLORS: Record<string, string> = {
   youtube: "bg-red-900/40 text-red-300",
   tiktok: "bg-slate-700 text-slate-300",
   instagram: "bg-purple-900/40 text-purple-300",
+  telegram: "bg-sky-900/40 text-sky-300",
 };
 
 const STATUS_COLORS: Record<string, string> = {
@@ -415,6 +418,8 @@ export default function AccountRecordCard({
                 </div>
               ) : record.platform === "tiktok" ? (
                 <TikTokConnectionPanel account={record} onUpdated={onUpdated} />
+              ) : record.platform === "telegram" ? (
+                <TelegramConnectionPanel account={record} onUpdated={onUpdated} />
               ) : (
                 <span className="text-xs text-slate-500">
                   Provider connection will be available later.

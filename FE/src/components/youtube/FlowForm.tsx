@@ -43,7 +43,7 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
   }, [initial]);
   useEffect(() => {
     void fetchAccountsList()
-      .then((list) => setAccounts((list ?? []).filter((a) => a.platform === "youtube")))
+      .then((list) => setAccounts((list ?? []).filter((a) => a.platform === "youtube" || a.platform === "telegram")))
       .catch((e) => setError(msg(e)));
   }, []);
   useEffect(() => {
@@ -62,7 +62,7 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
   async function submit() {
     const parsed = validateSlots(slots);
     if (!draft.name.trim()) return setError("Укажите название потока.");
-    if (!draft.account_id) return setError("Выберите YouTube-канал, на который заливаем.");
+    if (!draft.account_id) return setError("Выберите канал (YouTube или Telegram), на который заливаем.");
     if (parsed.error) return setError(parsed.error);
     if (cfg.watermark?.mode === "manual" && !cfg.watermark.regions?.length) return setError("Выделите хотя бы одну область блюра или переключите блюр на автоопределение.");
     setError("");
@@ -79,12 +79,12 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
         <Field label="Название">
           <input className={input} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={80} />
         </Field>
-        <Field label="Заливаем на канал" hint="Лимит публикаций в день общий с Twitch-потоками этого канала.">
+        <Field label="Заливаем на канал" hint="YouTube-канал или Telegram-канал. Лимит публикаций в день считается для каждого канала отдельно; у YouTube-канала он общий с Twitch-потоками.">
           <select className={input} value={draft.account_id} onChange={(e) => setDraft({ ...draft, account_id: Number(e.target.value) })}>
             <option value={0}>— выберите —</option>
             {accounts.map((a) => (
               <option key={a.id} value={a.id} disabled={a.connection_state !== "connected"}>
-                {a.name}{a.connection_state !== "connected" ? " (не подключён)" : ""}
+                {a.platform === "telegram" ? "Telegram · " : "YouTube · "}{a.remote_account_name || a.name}{a.connection_state !== "connected" ? " (не подключён)" : ""}
               </option>
             ))}
           </select>

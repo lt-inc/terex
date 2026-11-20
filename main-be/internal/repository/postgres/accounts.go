@@ -79,7 +79,7 @@ func (s *Store) AccountNamesByPlatform(ctx context.Context) (map[string][]string
 		return nil, err
 	}
 	defer rows.Close()
-	out := map[string][]string{"youtube": {}, "tiktok": {}, "instagram": {}}
+	out := map[string][]string{"youtube": {}, "tiktok": {}, "instagram": {}, "telegram": {}}
 	for rows.Next() {
 		var p, n string
 		if err := rows.Scan(&p, &n); err != nil {

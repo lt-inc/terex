@@ -52,6 +52,9 @@ type Config struct {
 	YtdlpCookiesFile        string // yt-dlp --cookies source (Netscape cookies.txt); empty = no cookies
 	YtdlpProxy              string // yt-dlp --proxy (may hold credentials); empty = the process environment
 	YtdlpJSRuntime          string // yt-dlp --js-runtimes value (node, deno, ...); empty = yt-dlp default
+	TelegramBotToken        string // Bot API token of the publishing bot; empty = Telegram publishing off
+	TelegramAPIURL          string // Bot API base URL; a local Bot API server lifts the 50 MB upload limit
+	TelegramMaxUploadMB     int
 }
 
 func Load() Config {
@@ -100,6 +103,9 @@ func Load() Config {
 		GoogleClientID:          os.Getenv("GOOGLE_CLIENT_ID"),
 		GoogleClientSecret:      os.Getenv("GOOGLE_CLIENT_SECRET"),
 		GoogleRedirectURL:       os.Getenv("GOOGLE_REDIRECT_URL"),
+		TelegramBotToken:        os.Getenv("TELEGRAM_BOT_TOKEN"),
+		TelegramAPIURL:          env("TELEGRAM_API_URL", "https://api.telegram.org"),
+		TelegramMaxUploadMB:     envInt("TELEGRAM_MAX_UPLOAD_MB", 50),
 	}
 }
 

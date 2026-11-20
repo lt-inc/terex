@@ -40,6 +40,7 @@ type Feed interface {
 	ResolveChannel(ctx context.Context, url string) (string, error)
 	Latest(ctx context.Context, channelID string) ([]domain.FeedVideo, error)
 	IsShort(ctx context.Context, videoID string) (bool, error)
+	ChannelTitle(ctx context.Context, channelID string) (string, error)
 }
 
 type JobCreator interface {
@@ -64,8 +65,9 @@ type Service struct {
 	Cfg     Config
 	Now     func() time.Time
 
-	mu       sync.Mutex // one pass at a time: cron tick and "run now"
-	lastGood int64      // account that served the last read; tried first
+	mu         sync.Mutex // one pass at a time: cron tick and "run now"
+	lastGood   int64      // account that served the last read; tried first
+	titleTried map[int64]time.Time
 }
 
 var pacific = func() *time.Location {
@@ -218,6 +220,13 @@ func (s *Service) AddSource(ctx context.Context, flowID, kind, input string, p d
 			return src, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 		}
 		src.Value = id
+		// The name is shown instead of the bare UC id. It costs no quota; if YouTube does not
+		// answer now, the next pass fills it (backfillTitles).
+		if title, err := s.Feed.ChannelTitle(ctx, id); err == nil {
+			src.Title = title
+		} else {
+			slog.WarnContext(ctx, "youtube channel title unavailable", "channel", id, "err", err)
+		}
 	case domain.YTSourceSearch:
 		src.Title = input
 	default:
@@ -278,12 +287,41 @@ func (s *Service) Tick(ctx context.Context) error {
 		return err
 	}
 	now := s.now()
+	s.backfillTitles(ctx, flows, now)
 	for _, f := range flows {
 		if f.Enabled {
 			s.runFlow(ctx, f, now, false)
 		}
 	}
 	return nil
+}
+
+// backfillTitles names channel sources that were added without a title (older rows, or
+// YouTube did not answer at the time), in paused flows too. Failures retry hourly.
+func (s *Service) backfillTitles(ctx context.Context, flows []domain.YTFlow, now time.Time) {
+	for _, f := range flows {
+		for _, src := range f.Sources {
+			if src.Kind != domain.YTSourceChannel || src.Title != "" {
+				continue
+			}
+			if last, ok := s.titleTried[src.ID]; ok && now.Sub(last) < time.Hour {
+				continue
+			}
+			if s.titleTried == nil {
+				s.titleTried = map[int64]time.Time{}
+			}
+			s.titleTried[src.ID] = now
+			title, err := s.Feed.ChannelTitle(ctx, src.Value)
+			if err != nil {
+				slog.WarnContext(ctx, "youtube channel title unavailable", "flow", f.ID, "channel", src.Value, "err", err)
+				continue
+			}
+			src.Title = title
+			if _, err = s.Repo.AddYTSource(ctx, src); err != nil {
+				slog.WarnContext(ctx, "source title save failed", "flow", f.ID, "err", err)
+			}
+		}
+	}
 }
 
 func (s *Service) runFlow(ctx context.Context, f domain.YTFlow, now time.Time, force bool) {

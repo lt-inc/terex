@@ -95,7 +95,7 @@ func (s *Store) ClipPublicationOptions(ctx context.Context, clip string) (domain
 	out.RevisionID, out.Version, out.Title = r.ID, r.Version, r.Title
 	out.Caption = tikTokCaption(r.Title, r.Description, r.Hashtags)
 	for _, kind := range []string{"rendered", "source"} {
-		v := domain.PublicationVariant{MediaKind: kind, Eligible: true, Platforms: []string{"youtube", "tiktok"}}
+		v := domain.PublicationVariant{MediaKind: kind, Eligible: true, Platforms: []string{"youtube", "tiktok", "telegram"}}
 		if media, e := manualMediaTx(ctx, tx, r, kind); e != nil {
 			if !errors.Is(e, domain.ErrConflict) && !errors.Is(e, domain.ErrInvalid) {
 				return out, e
@@ -103,7 +103,7 @@ func (s *Store) ClipPublicationOptions(ctx context.Context, clip string) (domain
 			v.Eligible, v.Reason = false, strings.TrimPrefix(strings.TrimPrefix(e.Error(), domain.ErrConflict.Error()+": "), domain.ErrInvalid.Error()+": ")
 			v.Platforms = []string{}
 		} else if !validMediaSHA(media.sha) || media.size <= 0 {
-			v.Platforms = []string{"youtube"}
+			v.Platforms = []string{"youtube", "telegram"}
 			v.NeedsVerification = kind == "rendered"
 			v.Reason = "Для TikTok сначала нажмите «Подготовить для TikTok»: сервер проверит уже готовый видеофайл. Повторный рендер не нужен."
 		}

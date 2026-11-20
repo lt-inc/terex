@@ -41,7 +41,8 @@ export interface YTFlow {
   name: string;
   account_id: number;
   account_name: string;
-  channel_id: string;
+  channel_id: string; // destination: YouTube channel id or Telegram chat id
+  platform?: "youtube" | "telegram" | string; // destination account platform
   enabled: boolean;
   config: YTFlowConfig;
   version: number;

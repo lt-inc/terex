@@ -250,6 +250,16 @@ func (s *Store) ActPublicationWithOverride(ctx context.Context, id int64, action
 			state = "retry_wait"
 		}
 		cancel = false
+		if p.Platform == "telegram" && p.Status == "needs_attention" && p.UploadID == nil {
+			// sendVideo has no idempotency key: the operator checked the channel and found no post,
+			// so the next attempt may send again instead of reporting the unknown outcome forever.
+			if _, err = tx.Exec(ctx, `UPDATE publication_attempts SET checkpoint=checkpoint||'{"final_request_started":false,"session_uri":"","confirmed_bytes":0}'::jsonb WHERE publication_id=$1 AND status<>'active'`, id); err != nil {
+				return err
+			}
+			if err = insertEvent(ctx, tx, id, "", "operator", "retry_wait", map[string]any{"note": "operator confirmed the Telegram post is absent"}); err != nil {
+				return err
+			}
+		}
 	case "publish-now":
 		if p.StartedAt != nil || p.Status == "published" || p.Status == "cancelled" {
 			return domain.ErrConflict
@@ -387,7 +397,7 @@ func (s *Store) PreparePublications(ctx context.Context, now time.Time, limit in
 	if err = reconcileTikTokDispatchTx(ctx, tx, now); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE publications p SET status='blocked',error_code=CASE WHEN p.platform='tiktok' THEN 'auth_required' ELSE p.error_code END,error=CASE WHEN p.platform NOT IN('youtube','tiktok') THEN 'Publishing for this platform is not implemented' ELSE 'Account connection is required' END FROM accounts a WHERE a.id=p.account_id AND p.status IN ('scheduled','retry_wait') AND p.publish_at<=$1 AND (p.platform NOT IN('youtube','tiktok') OR a.connection_state<>'connected' OR(p.platform='tiktok' AND(a.session_version=0 OR COALESCE(a.credential_ref->>'bucket','')<>'tiktok-sessions')))`, now); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE publications p SET status='blocked',error_code=CASE WHEN p.platform='tiktok' THEN 'auth_required' ELSE p.error_code END,error=CASE WHEN p.platform NOT IN('youtube','tiktok','telegram') THEN 'Publishing for this platform is not implemented' ELSE 'Account connection is required' END FROM accounts a WHERE a.id=p.account_id AND p.status IN ('scheduled','retry_wait') AND p.publish_at<=$1 AND (p.platform NOT IN('youtube','tiktok','telegram') OR a.connection_state<>'connected' OR(p.platform='tiktok' AND(a.session_version=0 OR COALESCE(a.credential_ref->>'bucket','')<>'tiktok-sessions')))`, now); err != nil {
 		return err
 	}
 	// A queued attempt also has a lease deadline: lost queue delivery is recovered here.
@@ -400,7 +410,7 @@ func (s *Store) PreparePublications(ctx context.Context, now time.Time, limit in
 	}
 	rows, err := tx.Query(ctx, `SELECT p.id,p.version,p.status,p.platform FROM publications p JOIN clip_revisions r ON r.id=p.revision_id JOIN accounts a ON a.id=p.account_id
       WHERE p.status IN ('scheduled','retry_wait','processing','ready','publishing','cancel_pending') AND p.next_attempt_at<=$1 AND (p.publish_at<=$1 OR p.cancel_requested)
-      AND p.platform IN('youtube','tiktok') AND (p.platform<>'tiktok' OR(a.session_version>0 AND a.credential_ref->>'bucket'='tiktok-sessions')) AND (p.cancel_requested OR (r.render_state='ready' AND r.approved_at IS NOT NULL AND a.connection_state='connected'))
+      AND p.platform IN('youtube','tiktok','telegram') AND (p.platform<>'tiktok' OR(a.session_version>0 AND a.credential_ref->>'bucket'='tiktok-sessions')) AND (p.cancel_requested OR (r.render_state='ready' AND r.approved_at IS NOT NULL AND a.connection_state='connected'))
       AND NOT EXISTS(SELECT 1 FROM publication_attempts x WHERE x.publication_id=p.id AND x.status='active')
       ORDER BY p.publish_at LIMIT $2 FOR UPDATE OF p SKIP LOCKED`, now, limit)
 	if err != nil {
@@ -627,7 +637,7 @@ func (s *Store) SetAccountConnection(ctx context.Context, id int64, state, remot
 		return domain.ErrNotFound
 	}
 	if state == "connected" {
-		if _, err = tx.Exec(ctx, `UPDATE publications SET status=CASE WHEN started_at IS NULL THEN 'scheduled' ELSE 'retry_wait' END,error=NULL,next_attempt_at=now() WHERE account_id=$1 AND status='blocked' AND platform='youtube'`, id); err != nil {
+		if _, err = tx.Exec(ctx, `UPDATE publications SET status=CASE WHEN started_at IS NULL THEN 'scheduled' ELSE 'retry_wait' END,error=NULL,next_attempt_at=now() WHERE account_id=$1 AND status='blocked' AND platform IN('youtube','telegram')`, id); err != nil {
 			return err
 		}
 	}
@@ -651,7 +661,7 @@ func (s *Store) ConfirmAccountConnection(ctx context.Context, id int64, version 
 	if tag.RowsAffected() == 0 {
 		return domain.ErrConflict
 	}
-	if _, err = tx.Exec(ctx, `UPDATE publications SET status=CASE WHEN started_at IS NULL THEN 'scheduled' ELSE 'retry_wait' END,error=NULL,next_attempt_at=now() WHERE account_id=$1 AND status='blocked' AND platform='youtube'`, id); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE publications SET status=CASE WHEN started_at IS NULL THEN 'scheduled' ELSE 'retry_wait' END,error=NULL,next_attempt_at=now() WHERE account_id=$1 AND status='blocked' AND platform IN('youtube','telegram')`, id); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

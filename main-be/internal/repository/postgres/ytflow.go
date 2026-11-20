@@ -30,7 +30,7 @@ func newYTFlowID() string {
 }
 
 func (s *Store) ListYTFlows(ctx context.Context, day time.Time) ([]domain.YTFlow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT f.id,f.name,f.account_id,COALESCE(a.name,''),COALESCE(a.remote_account_id,''),f.enabled,f.config,f.version,
+	rows, err := s.pool.Query(ctx, `SELECT f.id,f.name,f.account_id,COALESCE(a.name,''),COALESCE(a.remote_account_id,''),COALESCE(a.platform,''),f.enabled,f.config,f.version,
  f.last_run_at,f.last_status,f.last_error,COALESCE((SELECT units FROM yt_quota q WHERE q.day=$1::date AND q.flow_id=f.id),0),
  (SELECT min(c.slot_at) FROM yt_candidates c WHERE c.flow_id=f.id AND c.state='queued' AND c.slot_at>now())
  FROM yt_flows f LEFT JOIN accounts a ON a.id=f.account_id ORDER BY f.created_at,f.id`, ytDay(day))
@@ -43,7 +43,7 @@ func (s *Store) ListYTFlows(ctx context.Context, day time.Time) ([]domain.YTFlow
 	for rows.Next() {
 		var f domain.YTFlow
 		var cfg []byte
-		if err = rows.Scan(&f.ID, &f.Name, &f.AccountID, &f.AccountName, &f.ChannelID, &f.Enabled, &cfg, &f.Version, &f.LastRunAt, &f.LastStatus, &f.LastError, &f.QuotaUsed, &f.NextSlotAt); err != nil {
+		if err = rows.Scan(&f.ID, &f.Name, &f.AccountID, &f.AccountName, &f.ChannelID, &f.Platform, &f.Enabled, &cfg, &f.Version, &f.LastRunAt, &f.LastStatus, &f.LastError, &f.QuotaUsed, &f.NextSlotAt); err != nil {
 			return nil, err
 		}
 		if err = json.Unmarshal(cfg, &f.Config); err != nil {
@@ -124,6 +124,25 @@ func (s *Store) GetYTFlow(ctx context.Context, id string, day time.Time) (domain
 	return domain.YTFlow{}, domain.ErrNotFound
 }
 
+// ytDestinationKey is the calendar and "used video" key of a flow destination. It equals
+// publications.destination_key: the YouTube channel id, or "<platform>:<remote id>" otherwise,
+// so a Telegram channel has its own daily limit and slots, separate from any YouTube channel.
+func ytDestinationKey(platform, remote string) string {
+	if platform == "youtube" || remote == "" {
+		return remote
+	}
+	return platform + ":" + remote
+}
+
+// ytDestinationFlow describes the destination to the shared calendar code.
+func ytDestinationFlow(platform, remote string, slots []string) twitch.Flow {
+	f := twitch.Flow{DestinationKey: ytDestinationKey(platform, remote), ShortsSlots: slots}
+	if platform == "youtube" {
+		f.YouTubeChannelID = remote
+	}
+	return f
+}
+
 // ensureChannelLimits creates the shared per-channel limit row if no flow has created it yet;
 // an existing row (Twitch flows own it) is never overwritten.
 func ensureChannelLimits(ctx context.Context, tx pgx.Tx, channelID string) error {
@@ -145,11 +164,11 @@ func (s *Store) SaveYTFlow(ctx context.Context, f domain.YTFlow, create bool) (d
 	if err != nil {
 		return f, fmt.Errorf("%w: account not found", domain.ErrInvalid)
 	}
-	if platform != "youtube" {
-		return f, fmt.Errorf("%w: destination must be a YouTube account", domain.ErrInvalid)
+	if platform != "youtube" && platform != "telegram" {
+		return f, fmt.Errorf("%w: destination must be a YouTube or Telegram account", domain.ErrInvalid)
 	}
 	if f.Enabled && (state != "connected" || remote == "") {
-		return f, fmt.Errorf("%w: connect the YouTube account and confirm its channel first", domain.ErrInvalid)
+		return f, fmt.Errorf("%w: connect the destination account and confirm its channel first", domain.ErrInvalid)
 	}
 	cfg, err := json.Marshal(f.Config)
 	if err != nil {
@@ -168,7 +187,7 @@ func (s *Store) SaveYTFlow(ctx context.Context, f domain.YTFlow, create bool) (d
 	if err != nil {
 		return f, err
 	}
-	if err = ensureChannelLimits(ctx, tx, remote); err != nil {
+	if err = ensureChannelLimits(ctx, tx, ytDestinationKey(platform, remote)); err != nil {
 		return f, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -348,14 +367,15 @@ func (s *Store) ReserveYTSlots(ctx context.Context, flowID string, now time.Time
 	}
 	var enabled bool
 	var cfgRaw []byte
-	var remote, state string
-	err = tx.QueryRow(ctx, `SELECT f.enabled,f.config,COALESCE(a.remote_account_id,''),COALESCE(a.connection_state,'') FROM yt_flows f JOIN accounts a ON a.id=f.account_id WHERE f.id=$1`, flowID).Scan(&enabled, &cfgRaw, &remote, &state)
+	var remote, state, platform string
+	err = tx.QueryRow(ctx, `SELECT f.enabled,f.config,COALESCE(a.remote_account_id,''),COALESCE(a.connection_state,''),a.platform FROM yt_flows f JOIN accounts a ON a.id=f.account_id WHERE f.id=$1`, flowID).Scan(&enabled, &cfgRaw, &remote, &state, &platform)
 	if err != nil {
 		return nil, "", mapErr(err)
 	}
 	if !enabled || remote == "" || state != "connected" {
 		return nil, "", nil
 	}
+	key := ytDestinationKey(platform, remote)
 	var cfg domain.YTFlowConfig
 	if err = json.Unmarshal(cfgRaw, &cfg); err != nil {
 		return nil, "", err
@@ -363,15 +383,15 @@ func (s *Store) ReserveYTSlots(ctx context.Context, flowID string, now time.Time
 	if len(cfg.Slots) == 0 {
 		cfg.Slots = ytDefaultSlots
 	}
-	if err = ensureChannelLimits(ctx, tx, remote); err != nil {
+	if err = ensureChannelLimits(ctx, tx, key); err != nil {
 		return nil, "", err
 	}
 	var zone string
-	if err = tx.QueryRow(ctx, `SELECT timezone FROM twitch_channel_limits WHERE youtube_channel_id=$1`, remote).Scan(&zone); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT timezone FROM twitch_channel_limits WHERE youtube_channel_id=$1`, key).Scan(&zone); err != nil {
 		return nil, "", err
 	}
 	loc := mustLocation(zone)
-	slots, err := calendarSlotsTx(ctx, tx, twitch.Flow{YouTubeChannelID: remote, ShortsSlots: cfg.Slots}, "short", 0, "", now)
+	slots, err := calendarSlotsTx(ctx, tx, ytDestinationFlow(platform, remote, cfg.Slots), "short", 0, "", now)
 	if err != nil {
 		return nil, "", err
 	}
@@ -427,7 +447,7 @@ func (s *Store) ReserveYTSlots(ctx context.Context, flowID string, now time.Time
  WHERE c.flow_id=$2 AND c.state='new' AND c.published_at>=$1::timestamptz-make_interval(hours=>$3) AND c.views>=$4
   AND c.duration_sec BETWEEN $5 AND $6 AND($7::float8<=0 OR `+ytScore+`>=$7)
   AND NOT EXISTS(SELECT 1 FROM yt_uses u WHERE u.destination_key=$8 AND u.video_id=c.video_id)
- ORDER BY CASE WHEN $10 THEN c.views::float8 ELSE `+ytScore+` END DESC,c.views DESC LIMIT $9`, now, flowID, window, cfg.MinViews, cfg.MinDurationSec, maxDur, minPerHour, remote, len(free)*2+4, byViews)
+ ORDER BY CASE WHEN $10 THEN c.views::float8 ELSE `+ytScore+` END DESC,c.views DESC LIMIT $9`, now, flowID, window, cfg.MinViews, cfg.MinDurationSec, maxDur, minPerHour, key, len(free)*2+4, byViews)
 	if err != nil {
 		return nil, "", err
 	}
@@ -463,7 +483,7 @@ func (s *Store) ReserveYTSlots(ctx context.Context, flowID string, now time.Time
 		for next < len(cands) {
 			c := cands[next]
 			next++
-			t, e := tx.Exec(ctx, `INSERT INTO yt_uses(destination_key,video_id,flow_id)VALUES($1,$2,$3)ON CONFLICT DO NOTHING`, remote, c.VideoID, flowID)
+			t, e := tx.Exec(ctx, `INSERT INTO yt_uses(destination_key,video_id,flow_id)VALUES($1,$2,$3)ON CONFLICT DO NOTHING`, key, c.VideoID, flowID)
 			if e != nil {
 				return nil, "", e
 			}
