@@ -1,6 +1,7 @@
 # News collector pilot: docker compose -f docker-compose.yml -f docker-compose.news.yml up --build
-# Needs OPENROUTER_API_KEY (embeddings; post generation unless LLM_PROVIDER=anthropic + ANTHROPIC_API_KEY), NEWS_SERVICE_TOKEN and NEWS_SECRET_KEY
-# (`openssl rand -base64 32`, encrypts Telegram bot tokens stored in the database).
+# Needs OPENROUTER_API_KEY (embeddings; post generation unless LLM_PROVIDER=anthropic + ANTHROPIC_API_KEY), NEWS_SERVICE_TOKEN and
+# TELEGRAM_BOT_TOKEN (the shared bot; channels are added without a token). NEWS_SECRET_KEY (`openssl rand -base64 32`)
+# is only needed for older channels that still keep their own encrypted bot token.
 # Panel: http://localhost:3000/admin/news
 services:
   main-be:
@@ -14,7 +15,9 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/main?sslmode=disable
       NEWS_SERVICE_TOKEN: ${NEWS_SERVICE_TOKEN:?Set a random NEWS_SERVICE_TOKEN}
-      NEWS_SECRET_KEY: ${NEWS_SECRET_KEY:-}
+      NEWS_SECRET_KEY: ${NEWS_SECRET_KEY:-}   # only for channels that still keep their own bot token
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}   # the shared bot of all channels (same secret as gpu-be)
+      TELEGRAM_API_BASE: ${TELEGRAM_API_URL:-}      # own Bot API server, see docker-compose.telegram.yml
       LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}   # openrouter | anthropic
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       PIXABAY_API_KEY: ${PIXABAY_API_KEY:-}   # optional: stock photos for posts (free key: pixabay.com/api/docs)

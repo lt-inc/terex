@@ -110,7 +110,7 @@ func calendarSlotsTx(ctx context.Context, tx pgx.Tx, f twitch.Flow, format strin
  UNION ALL
  SELECT r.slot_at,TRUE FROM twitch_preparation_reservations r WHERE r.youtube_channel_id=$1 AND r.format=$2 AND r.id<>$6 AND r.state='active' AND r.expires_at>$7 AND r.slot_at>=$4 AND r.slot_at<$5 AND NOT EXISTS(SELECT 1 FROM publications p WHERE p.clip_id=r.clip_id AND `+occupiesCalendar+`)
  UNION ALL
- SELECT yc.slot_at,TRUE FROM yt_candidates yc JOIN yt_flows yf ON yf.id=yc.flow_id JOIN accounts ya ON ya.id=yf.account_id WHERE ya.remote_account_id=$1 AND $2='short' AND yc.state='queued' AND yc.slot_at>=$4 AND yc.slot_at<$5
+ SELECT yc.slot_at,TRUE FROM yt_candidates yc JOIN yt_flows yf ON yf.id=yc.flow_id JOIN accounts ya ON ya.id=yf.account_id WHERE (CASE WHEN ya.platform='youtube' THEN ya.remote_account_id ELSE ya.platform||':'||ya.remote_account_id END)=$1 AND $2='short' AND yc.state='queued' AND yc.slot_at>=$4 AND yc.slot_at<$5
  AND NOT EXISTS(SELECT 1 FROM publications p JOIN clips yclip ON yclip.clip_id=p.clip_id WHERE yclip.job_id=yc.job_id AND `+occupiesCalendar+`)`, flowDestinationKey(f), format, excludePID, day, calendarEnd, excludePrep, now)
 	if err != nil {
 		return nil, err

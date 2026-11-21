@@ -1,7 +1,7 @@
 export type SliceMode = "highlights" | "full" | "full_clip" | "compilation";
 export type ApproveMode = "by_approve" | "auto_approve";
 
-export type Platform = "youtube" | "tiktok" | "instagram";
+export type Platform = "youtube" | "tiktok" | "instagram" | "telegram";
 
 export interface PublishSchedule {
   date: string;
@@ -263,7 +263,7 @@ export interface PublicationEvent {
 }
 
 export type DirectMediaKind = "rendered" | "source";
-export type DirectPlatform = "youtube" | "tiktok";
+export type DirectPlatform = "youtube" | "tiktok" | "telegram";
 export type DirectVisibility = "private" | "unlisted" | "public";
 
 export interface DirectPublicationVariant {

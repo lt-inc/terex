@@ -242,3 +242,25 @@ func TestAdminComment(t *testing.T) {
 		t.Errorf("a draft that was not picked must not get the comment section:\n%s", plain)
 	}
 }
+
+func TestChannelTokenPrefersSharedBot(t *testing.T) {
+	sealer, _ := NewSealer(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	old, _ := sealer.Seal("111:old-rotated-token")
+	foreign, _ := sealer.Seal("222:other-bot")
+	s := (&Service{sealer: sealer}).WithDefaultBot("111:current-token")
+	for name, tc := range map[string]struct {
+		enc  []byte
+		want string
+	}{
+		"no token: shared bot":            {nil, "111:current-token"},
+		"same bot, rotated: shared token": {old, "111:current-token"},
+		"another bot keeps its token":     {foreign, "222:other-bot"},
+	} {
+		if got, err := s.channelToken(domain.Channel{TokenEnc: tc.enc}); err != nil || got != tc.want {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+	if _, err := (&Service{sealer: sealer}).channelToken(domain.Channel{}); err == nil {
+		t.Error("a channel without a token needs the shared bot")
+	}
+}

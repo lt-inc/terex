@@ -40,7 +40,7 @@ function validRequest(value: unknown): value is DirectPublishRequest {
     Number.isInteger(r.expected_version) &&
     (r.media_kind === "rendered" || r.media_kind === "source") &&
     Number.isInteger(r.account_id) &&
-    (r.platform === "youtube" || r.platform === "tiktok") &&
+    (r.platform === "youtube" || r.platform === "tiktok" || r.platform === "telegram") &&
     typeof r.caption === "string" &&
     (r.visibility === "private" ||
       r.visibility === "unlisted" ||
@@ -108,7 +108,7 @@ export function accountReadiness(account: AccountRecord): {
   ready: boolean;
   reason: string;
 } {
-  if (account.platform !== "youtube" && account.platform !== "tiktok")
+  if (account.platform !== "youtube" && account.platform !== "tiktok" && account.platform !== "telegram")
     return { ready: false, reason: "платформа не поддерживается" };
   if (account.connection_state !== "connected")
     return { ready: false, reason: "аккаунт не подключён" };
@@ -125,6 +125,8 @@ export function visibilityOptions(
     { value: "unlisted", label: "Доступно по ссылке" },
     { value: "public", label: "Для всех" },
   ];
+  // A Telegram channel post is seen by subscribers at once: there is no private mode.
+  if (platform === "telegram") return [{ value: "public", label: "Пост в канале (виден всем)" }];
   return platform === "tiktok" ? all.filter((o) => o.value !== "unlisted") : all;
 }
 

@@ -29,6 +29,7 @@ type PublicationMetadata struct {
 	CategoryID             string   `json:"category_id,omitempty"`
 	MadeForKids            bool     `json:"made_for_kids"`
 	ContainsSyntheticMedia bool     `json:"contains_synthetic_media"`
+	Caption                string   `json:"caption,omitempty"` // reviewed post text (Telegram direct publish); empty = title + hashtags
 }
 
 type UploadSession struct {
@@ -74,6 +75,25 @@ type UploadCanceller interface {
 }
 type NativeScheduler interface {
 	Schedule(context.Context, string, time.Time) error
+}
+
+// RemoteLinker gives the public link of a created post (providers other than YouTube).
+type RemoteLinker interface {
+	RemoteURL(string) string
+}
+
+// ProviderError classifies failures of providers other than YouTube.
+type ProviderError interface {
+	error
+	Retryable() bool
+	RetryAfterDuration() time.Duration
+	ReconnectRequired() bool
+}
+
+// UndeliveredError is a definitive provider answer: nothing was created remotely, so the
+// ambiguity marker of the final request may be cleared and a later attempt may send again.
+type UndeliveredError interface {
+	NotDelivered() bool
 }
 
 type GoogleCredential struct {

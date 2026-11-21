@@ -320,7 +320,7 @@ export default function CalendarPage() {
           onChange={(e) => setPlatform(e.target.value)}
         >
           <option value="">All providers</option>
-          {["youtube", "tiktok", "instagram"].map((p) => (
+          {["youtube", "tiktok", "telegram", "instagram"].map((p) => (
             <option key={p}>{p}</option>
           ))}
         </select>
@@ -954,7 +954,9 @@ function EventModal({
                 ? "Cancel this publication? An external request already in progress may finish before cancellation is recorded."
                 : confirmation === "approve"
                   ? "Confirm this older or held publication and allow automatic catch-up?"
-                  : "Retry this failed publication using its saved upload checkpoint?"
+                  : event.platform === "telegram" && event.state === "needs_attention"
+                    ? `Результат отправки в Telegram неизвестен: пост мог появиться в канале «${event.account_name}». Откройте канал и убедитесь, что этого видео там нет — повтор отправит его заново, и при уже опубликованном посте получится дубль.`
+                    : "Retry this failed publication using its saved upload checkpoint?"
           }
           onCancel={() => setConfirmation(null)}
           onConfirm={() => {

@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -48,6 +49,42 @@ func (f *Feed) ResolveChannel(ctx context.Context, raw string) (string, error) {
 		return string(m[1]), nil
 	}
 	return "", fmt.Errorf("cannot resolve channel id from %q", raw)
+}
+
+var ogTitleRe = regexp.MustCompile(`<meta property="og:title" content="([^"]*)"`)
+
+// ChannelTitle reads the channel name without API quota: the RSS feed title, or the
+// og:title of the channel page when YouTube answers 404 for the feed (it does at times).
+func (f *Feed) ChannelTitle(ctx context.Context, channelID string) (string, error) {
+	if !channelIDRe.MatchString(channelID) {
+		return "", fmt.Errorf("invalid channel id %q", channelID)
+	}
+	if body, err := f.get(ctx, "https://www.youtube.com/feeds/videos.xml?channel_id="+url.QueryEscape(channelID)); err == nil {
+		var feed struct {
+			Title  string `xml:"title"`
+			Author struct {
+				Name string `xml:"name"`
+			} `xml:"author"`
+		}
+		if xml.Unmarshal(body, &feed) == nil {
+			if t := strings.TrimSpace(feed.Author.Name); t != "" {
+				return t, nil
+			}
+			if t := strings.TrimSpace(feed.Title); t != "" {
+				return t, nil
+			}
+		}
+	}
+	body, err := f.get(ctx, "https://www.youtube.com/channel/"+channelID)
+	if err != nil {
+		return "", err
+	}
+	if m := ogTitleRe.FindSubmatch(body); m != nil {
+		if t := strings.TrimSpace(html.UnescapeString(string(m[1]))); t != "" {
+			return t, nil
+		}
+	}
+	return "", fmt.Errorf("channel %s has no title on its page", channelID)
 }
 
 type atom struct {

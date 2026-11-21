@@ -27,6 +27,7 @@ import (
 	"terex/main-be/internal/service/monitor"
 	"terex/main-be/internal/service/publish"
 	"terex/main-be/internal/service/storagelifecycle"
+	telegramservice "terex/main-be/internal/service/telegram"
 	tiktokservice "terex/main-be/internal/service/tiktok"
 	twitchservice "terex/main-be/internal/service/twitch"
 	"terex/main-be/internal/service/twitchmonitor"
@@ -130,6 +131,7 @@ func run() error {
 		YouTube:   ytFlows,
 		Watermark: &watermarkservice.Service{Feed: youtube.New(), Frames: gpu.WorkflowGateway()},
 		LLM:       llmSvc,
+		Telegram:  &telegramservice.Service{Accounts: store, Repo: store, Gateway: gpu.TelegramGateway()},
 		News:      &thttp.NewsProxy{URL: cfg.NewsCollectorURL, Token: cfg.NewsCollectorToken},
 		Story:     &thttp.StoryProxy{URL: cfg.StoryEngineURL, Token: cfg.StoryEngineToken}}
 	srv := &nethttp.Server{Addr: cfg.HTTPAddr, Handler: thttp.Traced(thttp.AccessLog(api.Router())), ReadHeaderTimeout: 10 * time.Second}

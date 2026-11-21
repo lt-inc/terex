@@ -17,6 +17,7 @@ import (
 	"terex/main-be/internal/service/monitor"
 	"terex/main-be/internal/service/publish"
 	"terex/main-be/internal/service/storagelifecycle"
+	telegramservice "terex/main-be/internal/service/telegram"
 	tiktokservice "terex/main-be/internal/service/tiktok"
 	twitchservice "terex/main-be/internal/service/twitch"
 	"terex/main-be/internal/service/twitchreset"
@@ -43,6 +44,7 @@ type API struct {
 	YouTube   *ytflow.Service
 	Watermark *watermarkservice.Service
 	LLM       *llmservice.Service
+	Telegram  *telegramservice.Service
 }
 
 func (a *API) Router() http.Handler {
@@ -164,6 +166,10 @@ func (a *API) Router() http.Handler {
 		r.Patch("/accounts/{id}", a.patchAccount)
 		r.Delete("/accounts/{id}", a.deleteAccount)
 		r.Get("/accounts/{id}/{kind:clips|scheduled|published}", a.accountPublications)
+		if a.Telegram != nil {
+			r.Post("/accounts/telegram/ensure", a.telegramEnsure)
+			r.Post("/accounts/{id}/telegram/check", a.telegramCheck)
+		}
 
 		// banners / backgrounds
 		r.Route("/{kind:banners|backgrounds}", func(r chi.Router) {

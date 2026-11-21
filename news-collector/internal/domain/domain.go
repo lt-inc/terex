@@ -194,6 +194,7 @@ type Status struct {
 	LLMProvider    string     `json:"llm_provider"`
 	StockReady     bool       `json:"stock_ready"`
 	SecretKeyReady bool       `json:"secret_key_ready"`
+	SharedBotReady bool       `json:"shared_bot_ready"` // TELEGRAM_BOT_TOKEN is set: channels are added without a token
 	Flows          int        `json:"flows"`
 	EnabledFlows   int        `json:"enabled_flows"`
 	Sources        int        `json:"sources"`

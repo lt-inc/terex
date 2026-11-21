@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"math/rand/v2"
+	"strings"
 	"sync"
 	"time"
 
@@ -68,6 +69,7 @@ type Service struct {
 	lastTickErr      string
 	lastHousekeeping time.Time
 	site             SiteConfig
+	defaultBot       string // TELEGRAM_BOT_TOKEN: the shared bot of every channel without its own token
 }
 
 func New(cfg Config, store *postgres.Store, feeds *feed.Client, pages *extract.Client, l *llm.Client, tg *telegram.Client, sealer *Sealer, log *slog.Logger) *Service {
@@ -81,6 +83,14 @@ func New(cfg Config, store *postgres.Store, feeds *feed.Client, pages *extract.C
 // WithImages enables stock photo providers (tried in order) and the image check/download. Both are optional.
 func (s *Service) WithImages(stock []images.Searcher, c *images.Checker) *Service {
 	s.stock, s.checker = stock, c
+	return s
+}
+
+// WithDefaultBot sets the shared bot (TELEGRAM_BOT_TOKEN from the secret manager). Channels are
+// added without a token and post through it; a channel whose stored token belongs to the same bot
+// also uses it, so rotating the secret never strands old channels on a revoked token.
+func (s *Service) WithDefaultBot(token string) *Service {
+	s.defaultBot = strings.TrimSpace(token)
 	return s
 }
 
@@ -224,6 +234,7 @@ func (s *Service) Status(ctx context.Context) (domain.Status, error) {
 	st.LLMProvider = s.llm.Current().Provider
 	st.StockReady = s.stockReady()
 	st.SecretKeyReady = s.sealer != nil
+	st.SharedBotReady = s.defaultBot != ""
 	s.stateMu.Lock()
 	if !s.lastTick.IsZero() {
 		t := s.lastTick

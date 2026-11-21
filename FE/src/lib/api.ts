@@ -528,3 +528,10 @@ export const fetchWatermarkPreview = (url: string) =>
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url }),
   });
+
+// Telegram channels: one shared bot, channels are added on "Telegram-каналы".
+export const checkTelegram = (id: number) =>
+  request<AccountRecord>(`/accounts/${id}/telegram/check`, { method: "POST" });
+// The publication account of a channel from "Telegram-каналы", created on first use.
+export const ensureTelegramDestination = (chat: string) =>
+  request<AccountRecord>(`/accounts/telegram/ensure`, json("POST", { chat }));

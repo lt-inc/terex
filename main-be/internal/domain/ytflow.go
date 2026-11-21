@@ -78,7 +78,8 @@ type YTFlow struct {
 	Name        string       `json:"name"`
 	AccountID   int64        `json:"account_id"`
 	AccountName string       `json:"account_name"`
-	ChannelID   string       `json:"channel_id"` // destination YouTube channel
+	ChannelID   string       `json:"channel_id"` // destination: YouTube channel id or Telegram chat id
+	Platform    string       `json:"platform"`   // destination account platform: youtube | telegram
 	Enabled     bool         `json:"enabled"`
 	Config      YTFlowConfig `json:"config"`
 	Version     int          `json:"version"`

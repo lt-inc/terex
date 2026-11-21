@@ -207,10 +207,13 @@ func (s *Store) ClaimWorkflow(ctx context.Context, q *workflow.ClaimRequest, now
 		}
 		meta := workflow.Metadata{Title: p.Title, Description: p.Description, Hashtags: p.Hashtags, CategoryID: p.CategoryID, MadeForKids: p.MadeForKids}
 		visibility := p.Visibility
-		if visibility == "" {
+		if visibility == "" || p.Platform == "telegram" { // a channel post is always public
 			visibility = "public"
 		}
 		out.Publication = &workflow.PublicationWork{PublicationID: pid, RevisionID: r.ID, ClipID: p.ClipID, AccountID: p.AccountID, Provider: p.Platform, RemoteAccountID: remote, CredentialRef: ref, Media: workflow.ObjectRef{Bucket: r.Bucket, Object: r.Object}, Metadata: meta, Visibility: visibility, State: phase, PublishAt: p.PublishAt, Checkpoint: cp}
+		if p.Platform == "telegram" && p.CaptionManual {
+			out.Publication.Metadata.Caption = p.Caption // direct publish: the reviewed text as is
+		}
 		if p.Platform == "tiktok" {
 			out.Publication.Metadata.Caption = p.Caption
 			if p.Caption == "" {
