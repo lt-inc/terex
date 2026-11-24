@@ -10,7 +10,8 @@ export interface LtidConfig {
   clientID: string;
   clientSecret: string;
   sessionSecret: string;
-  allowedEmails: string[];
+  allowedEmails: string[]; // exact addresses
+  allowedDomains: string[]; // any address @domain (the domain itself, not its subdomains)
   appURL: string; // origin of this panel
 }
 
@@ -43,9 +44,17 @@ export function ltidConfig(env: Env): LtidConfig | null {
     .split(",")
     .map((email) => email.trim().toLowerCase())
     .filter(Boolean);
-  if (!publicURL || !internalURL || !appURL || !clientID || !clientSecret || sessionSecret.length < 32 || allowedEmails.length === 0)
+  const allowedDomains = (env["LTID_ALLOWED_DOMAINS"] ?? "")
+    .split(",")
+    .map((domain) => domain.trim().toLowerCase().replace(/^@/, ""))
+    .filter(Boolean);
+  // Nobody is allowed unless at least one rule is configured.
+  if (
+    !publicURL || !internalURL || !appURL || !clientID || !clientSecret || sessionSecret.length < 32 ||
+    (allowedEmails.length === 0 && allowedDomains.length === 0)
+  )
     return null;
-  return { publicURL, internalURL, clientID, clientSecret, sessionSecret, allowedEmails, appURL };
+  return { publicURL, internalURL, clientID, clientSecret, sessionSecret, allowedEmails, allowedDomains, appURL };
 }
 
 // Dynamic lookups keep these runtime-configurable in the production image.
@@ -58,6 +67,7 @@ export function runtimeLtidConfig(): LtidConfig | null {
     LTID_CLIENT_SECRET: read("LTID_CLIENT_SECRET"),
     SESSION_SECRET: read("SESSION_SECRET"),
     LTID_ALLOWED_EMAILS: read("LTID_ALLOWED_EMAILS"),
+    LTID_ALLOWED_DOMAINS: read("LTID_ALLOWED_DOMAINS"),
     APP_PUBLIC_URL: read("APP_PUBLIC_URL"),
   });
 }
@@ -115,7 +125,10 @@ export async function verifyToken(
 }
 
 export function isAllowedEmail(config: LtidConfig, email: string): boolean {
-  return config.allowedEmails.includes(email.trim().toLowerCase());
+  const value = email.trim().toLowerCase();
+  if (config.allowedEmails.includes(value)) return true;
+  const match = /^[^@\s]+@([^@\s]+)$/.exec(value);
+  return !!match && config.allowedDomains.includes(match[1]);
 }
 
 export async function createSession(config: LtidConfig, email: string, now = Date.now()): Promise<string> {
