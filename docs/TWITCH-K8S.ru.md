@@ -61,6 +61,14 @@ presigned URL импорта Terex.
 Authorization не пересылается. Сетевая политика разрешает обращения к FE только
 от Traefik. Серверные credentials не добавляются в браузерные ответы или bundle.
 
+Вместо Traefik Basic Auth можно включить вход через ltID (`auth.legendary-trio.me`): `FE_AUTH_MODE=ltid`.
+Панель сама проводит оператора через ltID (authorization code + PKCE), проверяет подпись `id_token` по JWKS и пускает только почты из
+`LTID_ALLOWED_EMAILS` (список сверяется на каждый запрос). Сессия — подписанная cookie `terex_session` на 12 часов; серверный `/api`
+proxy по-прежнему отправляет внутренние Basic credentials в main-be. Нужны переменные `LTID_PUBLIC_URL`, `LTID_INTERNAL_URL`,
+`LTID_CLIENT_ID`, `LTID_CLIENT_SECRET`, `LTID_ALLOWED_EMAILS`, `SESSION_SECRET` (≥32 символов), `APP_PUBLIC_URL`; пока что-то не задано,
+панель закрыта (503/401). Заголовок Traefik и Authorization в этом режиме не учитываются. Пути `/auth/ltid/{start,callback,logout}`
+обслуживает сама панель.
+
 Без Traefik используйте локальный `FE_AUTH_MODE=basic` с одинаковыми
 `ADMIN_USERNAME` / `ADMIN_PASSWORD` у FE и main-be. Режим `traefik` нельзя
 включать для самостоятельно выставленного в интернет FE.

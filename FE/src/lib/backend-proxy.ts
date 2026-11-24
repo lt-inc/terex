@@ -5,12 +5,16 @@ import {
   requiresBasicChallenge,
   type AdminAccess,
   type AdminAccessConfig,
+  type OperatorSession,
+  authMode,
   TRAEFIK_AUTHENTICATED_USER_HEADER,
 } from "./admin-access";
 
 export interface BackendProxyConfig {
   backendURL?: string;
   auth: AdminAccessConfig;
+  // Verified ltID session (FE_AUTH_MODE=ltid); resolved by the route handler.
+  session?: OperatorSession | null;
 }
 
 type Fetcher = (input: URL, init: RequestInit) => Promise<Response>;
@@ -61,11 +65,15 @@ function accessFailure(
   access: AdminAccess,
   config: AdminAccessConfig,
 ): Response {
-  return jsonResponse(
+  const response = jsonResponse(
     accessStatus(access, config),
     accessDetail(access),
     requiresBasicChallenge(access, config),
   );
+  // Tells the browser app where to sign in again once the ltID session has expired.
+  if (access === "authenticate" && authMode(config) === "ltid")
+    response.headers.set("X-Login-URL", "/auth/ltid/start");
+  return response;
 }
 
 // The destination comes only from runtime configuration. The caller supplies
@@ -174,6 +182,7 @@ export async function proxyAPIRequest(
     request.method,
     request.headers,
     config.auth,
+    config.session,
   );
   if (
     access !== "operator" &&

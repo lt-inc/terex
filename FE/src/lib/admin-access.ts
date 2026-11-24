@@ -14,7 +14,12 @@ export interface AdminAccessConfig {
   publicURL?: string;
 }
 
-export type AuthMode = "basic" | "traefik";
+export type AuthMode = "basic" | "traefik" | "ltid";
+
+// A verified ltID sign-in (see ltid-session.ts); computed by the caller because verification is async.
+export interface OperatorSession {
+  email: string;
+}
 export type AdminAccess = "operator" | "service" | "oauth_callback" | "pairing_payload" | "authenticate" | "unconfigured" | "forbidden";
 
 export function pairingOriginAllowed(origin: string | null): boolean {
@@ -27,6 +32,7 @@ export function authMode(config: AdminAccessConfig): AuthMode | null {
   const value = config.mode ?? "basic";
   if (value === "" || value === "basic") return "basic";
   if (value === "traefik") return "traefik";
+  if (value === "ltid") return "ltid";
   return null;
 }
 
@@ -125,6 +131,7 @@ export function adminAccess(
   method: string,
   headers: HeaderReader,
   config: AdminAccessConfig,
+  session?: OperatorSession | null,
 ): AdminAccess {
   // The callback is protected by its short-lived, one-use OAuth state in main-be.
   if (isExactOAuthCallback(pathname, method)) return "oauth_callback";
@@ -134,10 +141,14 @@ export function adminAccess(
   const mode = authMode(config);
   const expectedOrigin = publicOrigin(config.publicURL);
   if (!mode || !hasCompleteOperatorCredentials(config)) return "unconfigured";
-  if ((config.publicURL !== undefined && config.publicURL !== "" && !expectedOrigin) || (mode === "traefik" && !expectedOrigin)) {
+  if ((config.publicURL !== undefined && config.publicURL !== "" && !expectedOrigin) || (mode !== "basic" && !expectedOrigin)) {
     return "unconfigured";
   }
   if (isUnsafe(method) && !originIsAllowed(headers, expectedOrigin)) return "forbidden";
+
+  // ltID: the operator is whoever holds a valid, allow-listed session cookie. Authorization headers
+  // and the Traefik marker are ignored entirely in this mode.
+  if (mode === "ltid") return session ? "operator" : "authenticate";
 
   // In staging the marker is set only after Traefik authentication. All browser
   // Authorization headers, including Bearer, are ignored by the API proxy.
@@ -159,7 +170,8 @@ export function adminAccess(
 export function accessStatus(access: AdminAccess, config: AdminAccessConfig): number {
   if (access === "unconfigured") return 503;
   if (access === "forbidden") return 403;
-  return authMode(config) === "basic" ? 401 : 403;
+  const mode = authMode(config);
+  return mode === "basic" || mode === "ltid" ? 401 : 403;
 }
 
 export function accessDetail(access: AdminAccess): string {
