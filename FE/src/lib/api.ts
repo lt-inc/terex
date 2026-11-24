@@ -51,6 +51,11 @@ export class ApiError extends Error {
 }
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`/api${path}`, { ...init, cache: "no-store" });
+  // ltID session expired: the proxy says where to sign in again.
+  const login = res.status === 401 ? res.headers.get("x-login-url") : null;
+  if (login && typeof window !== "undefined") {
+    window.location.assign(`${login}?rd=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+  }
   const body = await res.text();
   let data: unknown;
   try {

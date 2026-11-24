@@ -1,4 +1,5 @@
 import { proxyAPIRequest, type BackendProxyConfig } from "@/lib/backend-proxy";
+import { runtimeLtidConfig, sessionFromCookie, SESSION_COOKIE } from "@/lib/ltid-session";
 import type { NextRequest } from "next/server";
 
 export const runtime = "nodejs";
@@ -11,8 +12,10 @@ function environment(name: string): string | undefined {
   return process.env[name];
 }
 
-function runtimeConfig(): BackendProxyConfig {
+async function runtimeConfig(request: NextRequest): Promise<BackendProxyConfig> {
+  const mode = environment("FE_AUTH_MODE");
   return {
+    session: mode === "ltid" ? await sessionFromCookie(request.cookies.get(SESSION_COOKIE)?.value, runtimeLtidConfig()) : null,
     backendURL: environment("BACKEND_URL"),
     auth: {
       mode: environment("FE_AUTH_MODE"),
@@ -25,7 +28,7 @@ function runtimeConfig(): BackendProxyConfig {
 
 async function handle(request: NextRequest, context: Context) {
   const { path } = await context.params;
-  return proxyAPIRequest(request, path, runtimeConfig());
+  return proxyAPIRequest(request, path, await runtimeConfig(request));
 }
 
 export { handle as GET, handle as HEAD, handle as POST, handle as PUT, handle as PATCH, handle as DELETE, handle as OPTIONS };
