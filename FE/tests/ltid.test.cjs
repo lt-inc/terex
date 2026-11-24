@@ -150,3 +150,28 @@ test("an id_token signed by a different key is rejected", async () => {
   const mixed = { fetcher: async (url, init) => (url.endsWith("/api/token") ? evil.fetcher(url, init) : good.fetcher(url, init)) };
   await assert.rejects(login(mixed), (error) => error.kind === "exchange");
 });
+
+test("domain rule: any @domain address, but not subdomains, lookalikes or malformed addresses", () => {
+  const byDomain = session.ltidConfig({
+    LTID_PUBLIC_URL: "https://a.test", LTID_CLIENT_ID: "t", LTID_CLIENT_SECRET: "s", SESSION_SECRET: "x".repeat(32),
+    LTID_ALLOWED_DOMAINS: " @Legendary-Trio.me ", APP_PUBLIC_URL: "https://admin.test",
+  });
+  assert.ok(byDomain);
+  assert.deepEqual(byDomain.allowedDomains, ["legendary-trio.me"]);
+  for (const ok of ["cto@legendary-trio.me", "Anyone.Else@Legendary-Trio.me", "x+tag@legendary-trio.me"])
+    assert.equal(session.isAllowedEmail(byDomain, ok), true, ok);
+  for (const bad of ["x@gmail.com", "x@sub.legendary-trio.me", "x@legendary-trio.me.evil.com", "x@evil.com@legendary-trio.me", "legendary-trio.me", "@legendary-trio.me", "a b@legendary-trio.me", ""])
+    assert.equal(session.isAllowedEmail(byDomain, bad), false, bad);
+  // Exact addresses still work next to a domain rule, and with neither rule nobody gets in.
+  const both = { ...byDomain, allowedEmails: ["ext@partner.test"] };
+  assert.equal(session.isAllowedEmail(both, "ext@partner.test"), true);
+  assert.equal(session.ltidConfig({ LTID_PUBLIC_URL: "https://a.test", LTID_CLIENT_ID: "t", LTID_CLIENT_SECRET: "s", SESSION_SECRET: "x".repeat(32), APP_PUBLIC_URL: "https://admin.test" }), null);
+});
+
+test("full flow with a domain rule lets a new colleague in and still refuses outsiders", async () => {
+  const domainConfig = { ...config, allowedEmails: [], allowedDomains: ["example.test"] };
+  const flow = (email) => { const f = fresh(), idp = fakeIdP(email); return f.startLogin(domainConfig, "/").then(({ location, cookie }) =>
+    f.finishLogin(domainConfig, cookie, "code", new URL(location).searchParams.get("state"), idp.fetcher)); };
+  assert.equal((await flow("new.person@example.test")).email, "new.person@example.test");
+  await assert.rejects(flow("person@gmail.com"), (error) => error.kind === "denied");
+});
