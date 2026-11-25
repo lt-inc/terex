@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import NewsNav from "@/components/news/NewsNav";
+import AdsNav from "@/components/news/AdsNav";
 import AdPreview from "@/components/news/AdPreview";
 import ConfirmAction from "@/components/ui/ConfirmAction";
 import { adImageURL, createAdTemplate, deleteAdTemplate, fetchAdTemplates, fetchNewsChannels, updateAdTemplate, uploadAdImage } from "@/lib/news";
@@ -93,6 +94,7 @@ export default function AdTemplatesPage() {
         <Link href="/admin/news/ads" className="text-sm text-sky-300 hover:underline">← к рекламным постам</Link>
       </div>
       <NewsNav />
+      <AdsNav />
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-400">{notice}</p>}
 

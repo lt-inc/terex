@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import NewsNav from "@/components/news/NewsNav";
+import AdsNav from "@/components/news/AdsNav";
 import { fetchAds, fetchNewsStatus } from "@/lib/news";
 import { retention } from "@/lib/news-ads";
 import { relativeTime } from "@/lib/news-flow";
@@ -53,6 +54,7 @@ export default function AdsPage() {
     <div className="flex flex-col gap-5 p-4 sm:p-6">
       <h1 className="text-xl font-semibold">Рекламные посты</h1>
       <NewsNav />
+      <AdsNav />
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {trackerErrors.map((b) => (
         <p key={b.bot_id} role="alert" className="rounded-lg border border-amber-600/50 bg-amber-500/10 p-3 text-sm text-amber-300">
@@ -61,7 +63,6 @@ export default function AdsPage() {
       ))}
       <div className="flex flex-wrap items-center gap-2">
         <Link href="/admin/news/ads/new" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500">Новый пост</Link>
-        <Link href="/admin/news/ads/templates" className="rounded-lg bg-slate-700 px-4 py-2 text-sm hover:bg-slate-600">Шаблоны</Link>
         <div className="ml-auto flex flex-wrap gap-1">
           {TABS.map(([key, label]) => (
             <button

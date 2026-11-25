@@ -21,6 +21,7 @@ import (
 	"terex/news-collector/internal/repository/postgres"
 	"terex/news-collector/internal/repository/safehttp"
 	"terex/news-collector/internal/repository/telegram"
+	"terex/news-collector/internal/repository/userbot"
 	"terex/news-collector/internal/service"
 	transport "terex/news-collector/internal/transport/http"
 	"terex/proto/telemetry"
@@ -131,6 +132,25 @@ func main() {
 	prometheus.MustRegister(svc.MetricsCollector())
 	go svc.Run(ctx)
 	go svc.RunAdTracker(ctx)
+
+	// The userbot (a Telegram user account) posts adverts into chats. Without API id/hash and the secret key
+	// (the session is stored encrypted) it stays off and the panel says so.
+	apiID, _ := strconv.Atoi(os.Getenv("USERBOT_API_ID"))
+	var bot *userbot.Manager
+	if apiID != 0 && os.Getenv("USERBOT_API_HASH") != "" {
+		if sealer == nil {
+			fatal(log, "USERBOT_API_ID needs NEWS_SECRET_KEY: the account session is stored encrypted")
+		}
+		bot = userbot.New(userbot.Config{
+			APIID: apiID, APIHash: os.Getenv("USERBOT_API_HASH"), Proxy: os.Getenv("USERBOT_PROXY"),
+			Storage: service.SessionStore{Store: store, Sealer: sealer}, Log: log,
+		})
+		svc.WithUserbot(bot)
+		go bot.Run(ctx)
+		go svc.RunBroadcast(ctx)
+	} else {
+		svc.WithUserbot(userbot.New(userbot.Config{}))
+	}
 
 	started := time.Now()
 	server := &http.Server{

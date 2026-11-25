@@ -35,7 +35,9 @@ func TestNewsProxyRoutes(t *testing.T) {
 	for _, ok := range []string{"status", "articles", "sources", "sources/test", "sources/12", "sources/12/fetch", "channels", "channels/3/verify", "channels/3/test",
 		"flows", "flows/9", "flows/9/generate", "flows/9/stories", "posts", "posts/5", "posts/5/approve", "posts/5/reject", "posts/5/preview", "posts/5/images",
 		"ads", "ads/4", "ads/4/send", "ads/4/archive", "ads/4/restore", "ads/4/revoke", "ads/templates", "ads/templates/2", "ads/images", "ads/images/8",
-		"ads/channels/3/news", "ads/recipients", "ads/preview", "ads/teasers"} {
+		"ads/channels/3/news", "ads/recipients", "ads/preview", "ads/teasers",
+		"broadcast/userbot", "broadcast/userbot/login", "broadcast/userbot/code", "broadcast/userbot/password", "broadcast/userbot/logout",
+		"broadcast/chats", "broadcast/chats/import", "broadcast/chats/5", "broadcast/runs", "broadcast/runs/7", "broadcast/runs/7/pause", "broadcast/runs/7/retry"} {
 		w := httptest.NewRecorder()
 		p.ServeHTTP(w, httptest.NewRequest("GET", "/api/news/"+ok, nil))
 		if w.Code != 200 {
@@ -43,7 +45,7 @@ func TestNewsProxyRoutes(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "../status", "flows/9/other", "flows/x", "posts/5/approve/extra", "internal", "sources/12/fetch/x", "flows/9/../../health",
-		"ads/4/delete", "ads/channels/3", "ads/templates/x", "ads/images/8/raw"} {
+		"ads/4/delete", "ads/channels/3", "broadcast", "broadcast/runs/x", "broadcast/runs/7/delete", "broadcast/userbot/session", "ads/templates/x", "ads/images/8/raw"} {
 		w := httptest.NewRecorder()
 		p.ServeHTTP(w, httptest.NewRequest("GET", "/api/news/"+bad, nil))
 		if w.Code != 404 {
