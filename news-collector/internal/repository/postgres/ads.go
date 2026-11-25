@@ -233,12 +233,19 @@ func (s *Store) SetAdPostStatus(ctx context.Context, id int64, status string) (d
 	return s.AdPost(ctx, id)
 }
 
-// RecordAdJoin counts a join through an advert's invite link. A person who comes back through the
-// same link is counted once and becomes active again. It reports whether the link belongs to an advert.
+// RecordAdJoin counts a join through an invite link: an advert's own link, or the link made for one
+// send of a broadcast (which counts for the advert as well and remembers the send). A person who
+// comes back through the same link is counted once and becomes active again. It reports whether the
+// link belongs to an advert.
 func (s *Store) RecordAdJoin(ctx context.Context, inviteLink string, userID int64, at time.Time) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `INSERT INTO news_collector.ad_joins(ad_post_id,channel_id,user_id,joined_at)
- SELECT id, channel_id, $2, $3 FROM news_collector.ad_posts WHERE invite_link=$1
- ON CONFLICT (ad_post_id,user_id) DO UPDATE SET left_at=NULL`, inviteLink, userID, at)
+	tag, err := s.pool.Exec(ctx, `WITH sn AS (SELECT id, ad_post_id FROM news_collector.broadcast_sends WHERE invite_link=$1),
+ target AS (
+  SELECT id AS ad_id, channel_id, NULL::bigint AS send_id FROM news_collector.ad_posts WHERE invite_link=$1
+  UNION ALL
+  SELECT p.id, p.channel_id, sn.id FROM news_collector.ad_posts p JOIN sn ON sn.ad_post_id=p.id)
+ INSERT INTO news_collector.ad_joins(ad_post_id,channel_id,user_id,joined_at,send_id)
+ SELECT ad_id, channel_id, $2, $3, send_id FROM target
+ ON CONFLICT (ad_post_id,user_id) DO UPDATE SET left_at=NULL, send_id=COALESCE(news_collector.ad_joins.send_id, EXCLUDED.send_id)`, inviteLink, userID, at)
 	return tag.RowsAffected() > 0, err
 }
 

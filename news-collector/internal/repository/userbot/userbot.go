@@ -1,0 +1,507 @@
+// Package userbot is a Telegram user account (MTProto, not the Bot API): it joins chats and posts
+// there as a person. The account is logged in from the panel (phone, code, 2FA password); the
+// session is kept by the caller's SessionStorage, so a restart does not ask for the code again.
+package userbot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/proxy"
+
+	"github.com/gotd/td/telegram"
+	"github.com/gotd/td/telegram/auth"
+	"github.com/gotd/td/telegram/dcs"
+	"github.com/gotd/td/telegram/message"
+	"github.com/gotd/td/telegram/message/html"
+	"github.com/gotd/td/telegram/peers"
+	"github.com/gotd/td/telegram/uploader"
+	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
+)
+
+// Connection states reported to the panel.
+const (
+	StateDisabled     = "disabled"      // no api id / hash configured
+	StateConnecting   = "connecting"    // connecting to Telegram
+	StateNeedLogin    = "need_login"    // connected, the account is not signed in
+	StateCodeSent     = "code_sent"     // waiting for the code from Telegram
+	StateNeedPassword = "need_password" // waiting for the 2FA password
+	StateReady        = "ready"
+)
+
+var (
+	ErrNotReady  = errors.New("the userbot account is not signed in")
+	ErrBadState  = errors.New("this step does not fit the current login state")
+	ErrBadCode   = errors.New("the code is wrong or expired")
+	ErrBadPasswd = errors.New("the password is wrong")
+)
+
+// FloodError means Telegram asks to wait before the next request.
+type FloodError struct{ Wait time.Duration }
+
+func (e *FloodError) Error() string { return fmt.Sprintf("flood wait %s", e.Wait.Round(time.Second)) }
+
+// Status is what the panel shows about the account.
+type Status struct {
+	State     string `json:"state"`
+	Phone     string `json:"phone,omitempty"`
+	Username  string `json:"username,omitempty"`
+	Name      string `json:"name,omitempty"`
+	UserID    int64  `json:"user_id,omitempty"`
+	LastError string `json:"last_error,omitempty"`
+}
+
+// Chat is a resolved destination.
+type Chat struct {
+	Title string
+	ID    int64
+}
+
+// Image is a picture to attach to a post.
+type Image struct {
+	Name string
+	Data []byte
+}
+
+type Config struct {
+	APIID   int
+	APIHash string
+	Proxy   string // optional socks5://[user:pass@]host:port for MTProto
+	Storage telegram.SessionStorage
+	Log     *slog.Logger
+}
+
+// Manager keeps one MTProto connection alive and serves requests on it.
+type Manager struct {
+	cfg Config
+	log *slog.Logger
+
+	mu        sync.Mutex
+	h         *handle
+	state     string
+	phone     string
+	codeHash  string
+	lastErr   string
+	self      *tg.User
+	restartCh chan struct{}
+}
+
+type handle struct {
+	client *telegram.Client
+	api    *tg.Client
+	peers  *peers.Manager
+}
+
+func New(cfg Config) *Manager {
+	log := cfg.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	m := &Manager{cfg: cfg, log: log.With("component", "userbot"), state: StateDisabled, restartCh: make(chan struct{}, 1)}
+	if cfg.APIID != 0 && cfg.APIHash != "" {
+		m.state = StateConnecting
+	}
+	return m
+}
+
+// Configured reports whether api id and hash are set.
+func (m *Manager) Configured() bool { return m.cfg.APIID != 0 && m.cfg.APIHash != "" }
+
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	st := Status{State: m.state, Phone: m.phone, LastError: m.lastErr}
+	if m.self != nil {
+		st.Username, st.UserID = m.self.Username, m.self.ID
+		st.Name = strings.TrimSpace(m.self.FirstName + " " + m.self.LastName)
+		if m.self.Phone != "" {
+			st.Phone = m.self.Phone
+		}
+	}
+	return st
+}
+
+// Ready reports whether the account can send now.
+func (m *Manager) Ready() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.state == StateReady && m.h != nil
+}
+
+func (m *Manager) set(state string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state = state
+	if err != nil {
+		m.lastErr = err.Error()
+	}
+}
+
+func (m *Manager) dialer() (dcs.DialFunc, error) {
+	if m.cfg.Proxy == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(m.cfg.Proxy)
+	if err != nil || u.Host == "" {
+		return nil, errors.New("USERBOT_PROXY must look like socks5://host:port")
+	}
+	d, err := proxy.FromURL(u, proxy.Direct)
+	if err != nil {
+		return nil, err
+	}
+	cd, ok := d.(proxy.ContextDialer)
+	if !ok {
+		return func(ctx context.Context, network, addr string) (net.Conn, error) { return d.Dial(network, addr) }, nil
+	}
+	return cd.DialContext, nil
+}
+
+// Run connects and reconnects until the context ends.
+func (m *Manager) Run(ctx context.Context) {
+	if !m.Configured() {
+		m.log.Info("userbot disabled: USERBOT_API_ID / USERBOT_API_HASH are not set")
+		return
+	}
+	dial, err := m.dialer()
+	if err != nil {
+		m.set(StateDisabled, err)
+		m.log.Error("userbot proxy is invalid", "err", err)
+		return
+	}
+	for ctx.Err() == nil {
+		err := m.session(ctx, dial)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			m.set(StateConnecting, err)
+			m.log.Warn("userbot connection ended", "err", err)
+		}
+		t := time.NewTimer(10 * time.Second)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		case <-m.restartCh:
+			t.Stop()
+		}
+	}
+}
+
+func (m *Manager) session(ctx context.Context, dial dcs.DialFunc) error {
+	opts := telegram.Options{SessionStorage: m.cfg.Storage}
+	if dial != nil {
+		opts.Resolver = dcs.Plain(dcs.PlainOptions{Dial: dial})
+	}
+	client := telegram.NewClient(m.cfg.APIID, m.cfg.APIHash, opts)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	return client.Run(runCtx, func(ctx context.Context) error {
+		api := client.API()
+		h := &handle{client: client, api: api, peers: peers.Options{}.Build(api)}
+		st, err := client.Auth().Status(ctx)
+		if err != nil {
+			return err
+		}
+		m.mu.Lock()
+		m.h, m.lastErr, m.codeHash = h, "", ""
+		if st.Authorized {
+			m.state, m.self = StateReady, st.User
+		} else {
+			m.state, m.self = StateNeedLogin, nil
+		}
+		m.mu.Unlock()
+		m.log.Info("userbot connected", "authorized", st.Authorized)
+		defer func() {
+			m.mu.Lock()
+			m.h = nil
+			m.mu.Unlock()
+		}()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-m.restartCh:
+			cancel()
+			return nil
+		}
+	})
+}
+
+func (m *Manager) handle() (*handle, string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.h == nil {
+		return nil, m.state, ErrNotReady
+	}
+	return m.h, m.state, nil
+}
+
+// ---- login ----
+
+// StartLogin asks Telegram to send a code to the phone (the app of the account, or SMS).
+func (m *Manager) StartLogin(ctx context.Context, phone string) error {
+	h, state, err := m.handle()
+	if err != nil {
+		return fmt.Errorf("not connected to Telegram yet (%s), retry in a few seconds", state)
+	}
+	if state == StateReady {
+		return fmt.Errorf("%w: already signed in", ErrBadState)
+	}
+	phone = strings.TrimSpace(phone)
+	sent, err := h.client.Auth().SendCode(ctx, phone, auth.SendCodeOptions{})
+	if err != nil {
+		return wrapRPC(err)
+	}
+	s, ok := sent.(*tg.AuthSentCode)
+	if !ok {
+		return fmt.Errorf("unexpected answer %T", sent)
+	}
+	m.mu.Lock()
+	m.phone, m.codeHash, m.state, m.lastErr = phone, s.PhoneCodeHash, StateCodeSent, ""
+	m.mu.Unlock()
+	return nil
+}
+
+// SubmitCode finishes the login, or asks for the 2FA password.
+func (m *Manager) SubmitCode(ctx context.Context, code string) error {
+	h, state, err := m.handle()
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	phone, hash := m.phone, m.codeHash
+	m.mu.Unlock()
+	if state != StateCodeSent || hash == "" {
+		return ErrBadState
+	}
+	_, err = h.client.Auth().SignIn(ctx, phone, strings.TrimSpace(code), hash)
+	switch {
+	case errors.Is(err, auth.ErrPasswordAuthNeeded):
+		m.set(StateNeedPassword, nil)
+		return nil
+	case err != nil:
+		if tgerr.Is(err, "PHONE_CODE_INVALID", "PHONE_CODE_EXPIRED", "PHONE_CODE_EMPTY") {
+			return ErrBadCode
+		}
+		return wrapRPC(err)
+	}
+	return m.finishLogin(ctx, h)
+}
+
+func (m *Manager) SubmitPassword(ctx context.Context, password string) error {
+	h, state, err := m.handle()
+	if err != nil {
+		return err
+	}
+	if state != StateNeedPassword {
+		return ErrBadState
+	}
+	if _, err = h.client.Auth().Password(ctx, password); err != nil {
+		if errors.Is(err, auth.ErrPasswordInvalid) || tgerr.Is(err, "PASSWORD_HASH_INVALID") {
+			return ErrBadPasswd
+		}
+		return wrapRPC(err)
+	}
+	return m.finishLogin(ctx, h)
+}
+
+func (m *Manager) finishLogin(ctx context.Context, h *handle) error {
+	me, err := h.client.Self(ctx)
+	if err != nil {
+		return wrapRPC(err)
+	}
+	m.mu.Lock()
+	m.state, m.self, m.codeHash, m.lastErr = StateReady, me, "", ""
+	m.mu.Unlock()
+	m.log.Info("userbot signed in", "user", me.ID)
+	return nil
+}
+
+// Logout ends the session on Telegram's side and forgets it; the connection restarts unauthorized.
+func (m *Manager) Logout(ctx context.Context, forget func(context.Context) error) error {
+	if h, _, err := m.handle(); err == nil {
+		if _, err := h.api.AuthLogOut(ctx); err != nil {
+			m.log.Warn("userbot logout request failed", "err", err)
+		}
+	}
+	if forget != nil {
+		if err := forget(ctx); err != nil {
+			return err
+		}
+	}
+	select {
+	case m.restartCh <- struct{}{}:
+	default:
+	}
+	m.set(StateConnecting, nil)
+	return nil
+}
+
+// ---- chats ----
+
+func (m *Manager) ready() (*handle, error) {
+	h, state, err := m.handle()
+	if err != nil {
+		return nil, err
+	}
+	if state != StateReady {
+		return nil, ErrNotReady
+	}
+	return h, nil
+}
+
+// Join resolves a chat (@name, t.me/name, t.me/+hash invite) and joins it when needed.
+func (m *Manager) Join(ctx context.Context, ref string) (Chat, error) {
+	h, err := m.ready()
+	if err != nil {
+		return Chat{}, err
+	}
+	p, err := m.resolve(ctx, h, ref)
+	if err != nil {
+		return Chat{}, err
+	}
+	switch c := p.(type) {
+	case peers.Channel:
+		if err := c.Join(ctx); err != nil && !tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
+			return Chat{}, wrapRPC(err)
+		}
+		return Chat{Title: c.VisibleName(), ID: c.ID()}, nil
+	case peers.Chat:
+		return Chat{Title: c.VisibleName(), ID: c.ID()}, nil
+	}
+	return Chat{}, errors.New("this is a person, not a chat")
+}
+
+func isInvite(ref string) bool {
+	r := strings.ToLower(ref)
+	return strings.Contains(r, "t.me/+") || strings.Contains(r, "t.me/joinchat/") || strings.HasPrefix(r, "tg://join") || strings.HasPrefix(r, "tg:join")
+}
+
+func (m *Manager) resolve(ctx context.Context, h *handle, ref string) (peers.Peer, error) {
+	ref = strings.TrimSpace(ref)
+	var (
+		p   peers.Peer
+		err error
+	)
+	if isInvite(ref) {
+		p, err = h.peers.JoinLink(ctx, ref)
+	} else {
+		p, err = h.peers.Resolve(ctx, strings.TrimPrefix(ref, "@"))
+	}
+	if err != nil {
+		return nil, wrapRPC(err)
+	}
+	return p, nil
+}
+
+// Send posts the HTML text (with the picture as its caption when one is given) and returns the message id.
+func (m *Manager) Send(ctx context.Context, ref, text string, img *Image) (int, error) {
+	h, err := m.ready()
+	if err != nil {
+		return 0, err
+	}
+	p, err := m.resolve(ctx, h, ref)
+	if err != nil {
+		return 0, err
+	}
+	b := message.NewSender(h.api).To(p.InputPeer())
+	var upd tg.UpdatesClass
+	styled := html.String(nil, text)
+	if img != nil {
+		file, uerr := uploader.NewUploader(h.api).FromBytes(ctx, img.Name, img.Data)
+		if uerr != nil {
+			return 0, wrapRPC(uerr)
+		}
+		upd, err = b.Media(ctx, message.UploadedPhoto(file, styled))
+	} else {
+		upd, err = b.NoWebpage().StyledText(ctx, styled)
+	}
+	if err != nil {
+		return 0, wrapRPC(err)
+	}
+	return messageID(upd), nil
+}
+
+// Exists tells whether the message is still in the chat (moderation bots delete foreign posts).
+func (m *Manager) Exists(ctx context.Context, ref string, id int) (bool, error) {
+	h, err := m.ready()
+	if err != nil {
+		return false, err
+	}
+	p, err := m.resolve(ctx, h, ref)
+	if err != nil {
+		return false, err
+	}
+	ids := []tg.InputMessageClass{&tg.InputMessageID{ID: id}}
+	var res tg.MessagesMessagesClass
+	switch c := p.(type) {
+	case peers.Channel:
+		res, err = h.api.ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{Channel: c.InputChannel(), ID: ids})
+	default:
+		res, err = h.api.MessagesGetMessages(ctx, ids)
+	}
+	if err != nil {
+		return false, wrapRPC(err)
+	}
+	mod, ok := res.AsModified()
+	if !ok {
+		return false, fmt.Errorf("unexpected answer %T", res)
+	}
+	for _, msg := range mod.GetMessages() {
+		if mm, ok := msg.(*tg.Message); ok && mm.ID == id {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func messageID(u tg.UpdatesClass) int {
+	switch v := u.(type) {
+	case *tg.UpdateShortSentMessage:
+		return v.ID
+	case *tg.Updates:
+		return fromUpdates(v.Updates)
+	case *tg.UpdatesCombined:
+		return fromUpdates(v.Updates)
+	}
+	return 0
+}
+
+func fromUpdates(list []tg.UpdateClass) int {
+	for _, u := range list {
+		switch v := u.(type) {
+		case *tg.UpdateNewChannelMessage:
+			if m, ok := v.Message.(*tg.Message); ok {
+				return m.ID
+			}
+		case *tg.UpdateNewMessage:
+			if m, ok := v.Message.(*tg.Message); ok {
+				return m.ID
+			}
+		}
+	}
+	return 0
+}
+
+// wrapRPC turns Telegram's flood control into a FloodError and keeps other errors readable.
+func wrapRPC(err error) error {
+	if err == nil {
+		return nil
+	}
+	if d, ok := tgerr.AsFloodWait(err); ok {
+		return &FloodError{Wait: d}
+	}
+	if rpc, ok := errors.AsType[*tgerr.Error](err); ok {
+		return fmt.Errorf("telegram: %s", rpc.Type)
+	}
+	return err
+}

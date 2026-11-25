@@ -108,6 +108,25 @@ RSS / Google News → извлечение текста → дедуп → эм�
 kubectl -n admin exec -i deploy/terex-news-collector -- news-collector seed-ads < seed-ads.json
 ```
 
+## Рассылка юзерботом (рекламные проходы)
+
+Вкладка **News → Реклама** кроме постов содержит вкладки **Проходы**, **Чаты** и **Юзербот**. Юзербот — обычный аккаунт Telegram (MTProto через `gotd/td`, не Bot API): он вступает в чаты из списка и публикует там рекламный пост. Тот же collector, что и для постов, поэтому ссылки, учёт вступлений и картинки общие.
+
+**Аккаунт** (`/admin/news/ads/userbot`). Telegram выдаёт `api_id` и `api_hash` на my.telegram.org (API development tools). Они лежат в Infisical как `TELEGRAM_API_ID` и `TELEGRAM_API_HASH`; Secret `terex-news-userbot` ( `k3s/admin/terex-news-userbot-infisical.yml`) отдаёт их collector'у как `USERBOT_API_ID` и `USERBOT_API_HASH`; без них юзербот выключен, панель показывает «Не настроен». Вход делается прямо в панели: телефон → код из Telegram → пароль 2FA, если он включён. Сессия лежит в `news_collector.userbot_session` и зашифрована `NEWS_SECRET_KEY` (без ключа юзербот не стартует). Кнопка «Выйти» завершает сессию на стороне Telegram и удаляет её из БД. MTProto-соединение одно на аккаунт, поэтому у Deployment одна реплика. Если Telegram недоступен с ноды, задайте `USERBOT_PROXY=socks5://host:port`.
+
+**Чаты** (`/admin/news/ads/chats`). Список добавляется текстом, по чату в строке: `@chat`, `t.me/chat` или приглашение `t.me/+…`; после `|` можно дать ключевые слова только этого чата: `t.me/chat | #реклама, продам`. У каждого чата есть:
+- **ключевые слова**: то, что требует модерация чата (например, хэштег или слово). Слова, которых нет в тексте рекламы (без учёта регистра), дописываются последней строкой, чтобы бот-модератор не удалил сообщение сразу;
+- **пауза между рекламами в этом чате** (по умолчанию 24 ч): пока она не прошла, чат в проходе пропускается;
+- заметка, флаг «включён в рассылку» и статистика: отправлено, удалено, вступило.
+
+**Проход** (`/admin/news/ads/runs`) — один рекламный проход: выбираются рекламные посты и чаты (по умолчанию все включённые), задаётся пауза между отправками (по умолчанию случайная 45–120 с). Один чат получает одно сообщение за проход; если постов несколько, они раздаются чатам по очереди, так что результаты можно сравнивать. Страница прохода показывает, какие посты участвуют и какие каналы они рекламируют, а для каждого чата статус, судьбу сообщения и вступления. Проход можно поставить на паузу, отменить или повторить ошибочные отправки.
+
+**Как идёт отправка.** Воркер берёт по одной отправке и для неё: 1) вступает в чат (повторно не вступает), 2) через бота канала создаёт отдельную пригласительную ссылку «#проход название чата», 3) подставляет её вместо ссылки поста и дописывает ключевые слова, 4) публикует текст (с картинкой подписью, если влезает в 1024 символа). Ссылка у каждой отправки своя, поэтому «Вступило» считается и по чату, и по проходу, и по посту: учёт вступлений тот же, что у постов (`ad_joins.send_id` помнит отправку). Если публикация не удалась, ссылка отзывается. FLOOD_WAIT от Telegram не ошибка: отправка возвращается в очередь и ждёт указанное время. Перезапуск посреди отправки помечает её ошибкой «interrupted»: она могла уйти в чат, поэтому автоматически не повторяется, повторите вручную после проверки чата.
+
+**Судьба сообщения.** Через 90 секунд после публикации и ещё раз через час юзербот проверяет, что сообщение на месте (`survived`). Удалённое модерацией видно в проходе и растёт в колонке «Удалено» чата, значит, чату нужны другие ключевые слова или он не подходит.
+
+API (через `main-be`: `/api/news/broadcast/*`): `GET /broadcast/userbot`, `POST /broadcast/userbot/login` `{phone}` · `code` `{code}` · `password` `{password}` · `logout`; `GET/POST /broadcast/chats`, `POST /broadcast/chats/import` `{text, keywords, cooldown_hours}`, `PATCH/DELETE /broadcast/chats/{id}`; `GET/POST /broadcast/runs` `{name, ad_ids, chat_ids, delay_min, delay_max, paused}`, `GET /broadcast/runs/{id}`, `POST /broadcast/runs/{id}/pause` · `resume` · `cancel` · `retry`.
+
 ## Настройка качества
 
 - **Лишние новости в канале** → поднимите «Релевантность теме» (обычно 0,25–0,45). Релевантность каждого сюжета видна в таблице сюжетов потока.
@@ -171,6 +190,7 @@ kubectl -n admin exec -i deploy/terex-news-collector -- news-collector seed-ads 
 | Статьи | `GET /articles?flow_id=&limit=` |
 | Сайт | `GET /site/articles?status=&flow_id=&limit=`, `GET/PATCH /site/articles/{id}`, `POST /site/articles/{id}/publish` · `reject`, `POST /flows/{id}/generate-site` |
 | Реклама | `GET/POST /ads/templates`, `GET/PATCH/DELETE /ads/templates/{id}`, `POST /ads/images` (`{data_base64}`, JPEG/PNG/WebP до 5 МБ), `GET /ads/images/{id}` (картинка), `GET /ads/channels/{id}/news?limit=`, `POST /ads/preview`, `POST /ads/teasers` `{template_id, post_ids}`, `GET /ads?status=active\|archived\|revoked`, `POST /ads` `{template_id, title, items?, image_id?}`, `GET/PATCH /ads/{id}` (`title` / `items` / `html` / `image_id`), `POST /ads/{id}/send` `{user_id}` · `archive` · `restore` · `revoke`, `GET /ads/recipients` |
+| Рассылка | `GET /broadcast/userbot`, `POST /broadcast/userbot/login` · `code` · `password` · `logout`, `GET/POST /broadcast/chats`, `POST /broadcast/chats/import`, `PATCH/DELETE /broadcast/chats/{id}`, `GET/POST /broadcast/runs`, `GET /broadcast/runs/{id}`, `POST /broadcast/runs/{id}/pause` · `resume` · `cancel` · `retry`; см. «Рассылка юзерботом» |
 | Служебное | `GET /health` (без авторизации) |
 
 `PATCH` меняет только присланные поля (например, `{"enabled": true}`).
@@ -187,6 +207,7 @@ kubectl -n admin exec -i deploy/terex-news-collector -- news-collector seed-ads 
 | `PIXABAY_API_KEY`, `PEXELS_API_KEY` | news-collector | пусто: фото из интернета выключены. Pixabay выдаёт ключ сразу после регистрации (pixabay.com/api/docs); Pexels сейчас ключи не выдаёт |
 | `OPENROUTER_MODEL`, `NEWS_EMBEDDING_MODEL` | news-collector | `openrouter/free`, `openai/text-embedding-3-small` |
 | `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | news-collector | `openrouter`: генерация через OpenRouter; `anthropic`: генерация постов и статей через Anthropic (`claude-opus-5-5`), эмбеддинги всё равно через OpenRouter. Модель потока вида `vendor/model` при `anthropic` заменяется на модель Anthropic по умолчанию, id Anthropic при `openrouter` — на модель OpenRouter по умолчанию. Это значения по умолчанию: вкладка панели *AI* (`/admin/ai`) переключает провайдера, модель и effort на лету (`news_collector.llm_settings`, перечитывается каждый тик), расход пишется в `news_collector.llm_usage` |
+| `USERBOT_API_ID`, `USERBOT_API_HASH`, `USERBOT_PROXY` | news-collector | пусто: юзербот рассылки выключен. Ключи Telegram API с my.telegram.org; нужен `NEWS_SECRET_KEY` (сессия аккаунта хранится зашифрованной). `USERBOT_PROXY` — `socks5://host:port` для MTProto, пусто = напрямую |
 | `NEWS_TICK_INTERVAL` | news-collector | `1m` (не меньше 10s) |
 | `NEWS_CLUSTER_THRESHOLD`, `NEWS_COVERED_THRESHOLD` | news-collector | `0.72`, `0.85` |
 | `HTTP_ADDR`, `TELEGRAM_API_BASE` | news-collector | `:8080`, `https://api.telegram.org` |
@@ -211,6 +232,7 @@ Staging (k3s): манифесты `k3s/admin/terex-news-collector.yaml`, `terex-
 
 ```bash
 cd news-collector && go test ./...
+# рассылка на настоящем Postgres (пустая БД): TEST_DATABASE_URL=postgres://… go test ./internal/repository/postgres -run Broadcast
 # сквозной пайплайн (нужна одноразовая БД; тест удаляет схему news_collector!)
 NEWS_TEST_DATABASE_URL='postgres://postgres:pw@127.0.0.1:55432/postgres?sslmode=disable' go test -p 1 ./...
 cd main-be && go test ./internal/transport/http/

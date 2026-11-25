@@ -1,0 +1,665 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"math/rand/v2"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+
+	"terex/news-collector/internal/domain"
+	"terex/news-collector/internal/repository/postgres"
+	"terex/news-collector/internal/repository/userbot"
+)
+
+// UserBot is the Telegram user account the broadcast posts as (the MTProto client).
+type UserBot interface {
+	Configured() bool
+	Ready() bool
+	Status() userbot.Status
+	StartLogin(ctx context.Context, phone string) error
+	SubmitCode(ctx context.Context, code string) error
+	SubmitPassword(ctx context.Context, password string) error
+	Logout(ctx context.Context, forget func(context.Context) error) error
+	Join(ctx context.Context, ref string) (userbot.Chat, error)
+	Send(ctx context.Context, ref, text string, img *userbot.Image) (int, error)
+	Exists(ctx context.Context, ref string, id int) (bool, error)
+}
+
+// WithUserbot enables the broadcast. Without it the panel shows the userbot as not configured.
+func (s *Service) WithUserbot(b UserBot) *Service {
+	s.bot = b
+	return s
+}
+
+const (
+	maxBroadcastChats = 2000
+	maxKeywords       = 20
+	maxKeywordLen     = 64
+	maxChatNote       = 500
+	maxRunSends       = 2000
+
+	checkFirst  = 90 * time.Second // when moderation bots have usually acted
+	checkSecond = time.Hour        // and when human moderators have
+
+	defaultDelayMin = 45
+	defaultDelayMax = 120
+)
+
+// ---- userbot account ----
+
+func (s *Service) UserbotStatus() userbot.Status {
+	if s.bot == nil {
+		return userbot.Status{State: userbot.StateDisabled}
+	}
+	return s.bot.Status()
+}
+
+func (s *Service) bots() (UserBot, error) {
+	if s.bot == nil || !s.bot.Configured() {
+		return nil, fmt.Errorf("%w: the userbot is not configured (USERBOT_API_ID and USERBOT_API_HASH)", domain.ErrInvalid)
+	}
+	return s.bot, nil
+}
+
+func userbotError(err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, userbot.ErrBadCode), errors.Is(err, userbot.ErrBadPasswd), errors.Is(err, userbot.ErrBadState), errors.Is(err, userbot.ErrNotReady):
+		return fmt.Errorf("%w: %s", domain.ErrInvalid, err.Error())
+	}
+	return err
+}
+
+var phoneRe = regexp.MustCompile(`^\+?[0-9 ()\-]{7,20}$`)
+
+func (s *Service) UserbotStartLogin(ctx context.Context, phone string) error {
+	b, err := s.bots()
+	if err != nil {
+		return err
+	}
+	phone = strings.TrimSpace(phone)
+	if !phoneRe.MatchString(phone) {
+		return fmt.Errorf("%w: enter the phone in the international format, e.g. +79991234567", domain.ErrInvalid)
+	}
+	return userbotError(b.StartLogin(ctx, phone))
+}
+
+func (s *Service) UserbotSubmitCode(ctx context.Context, code string) error {
+	b, err := s.bots()
+	if err != nil {
+		return err
+	}
+	return userbotError(b.SubmitCode(ctx, code))
+}
+
+func (s *Service) UserbotSubmitPassword(ctx context.Context, password string) error {
+	b, err := s.bots()
+	if err != nil {
+		return err
+	}
+	return userbotError(b.SubmitPassword(ctx, password))
+}
+
+func (s *Service) UserbotLogout(ctx context.Context) error {
+	b, err := s.bots()
+	if err != nil {
+		return err
+	}
+	return b.Logout(ctx, s.store.DeleteUserbotSession)
+}
+
+// ---- chats ----
+
+var (
+	usernameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{3,31}$`)
+	inviteRe   = regexp.MustCompile(`^(?:https?://)?(?:t|telegram)\.me/(?:\+|joinchat/)[A-Za-z0-9_-]{10,}$`)
+)
+
+// NormalizeChatRef accepts @name, name, t.me/name and t.me/+invite links and returns the form that is
+// stored: "@name" for public chats, the https link for invites.
+func NormalizeChatRef(raw string) (string, error) {
+	ref := strings.TrimSpace(raw)
+	if ref == "" {
+		return "", errors.New("the chat is empty")
+	}
+	if inviteRe.MatchString(ref) {
+		if !strings.HasPrefix(ref, "http") {
+			ref = "https://" + ref
+		}
+		return ref, nil
+	}
+	name := strings.TrimPrefix(ref, "@")
+	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/", "https://telegram.me/", "telegram.me/"} {
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			name = name[len(prefix):]
+			break
+		}
+	}
+	if u, err := url.Parse("https://x/" + name); err == nil {
+		name = strings.TrimPrefix(u.Path, "/")
+	}
+	name, _, _ = strings.Cut(name, "/")
+	if !usernameRe.MatchString(name) {
+		return "", fmt.Errorf("%q is not a chat: use @name, t.me/name or an invite link t.me/+…", raw)
+	}
+	return "@" + name, nil
+}
+
+// NormalizeKeywords trims, drops empties and duplicates (case-insensitive) and enforces the limits.
+func NormalizeKeywords(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, k := range in {
+		k = strings.Join(strings.Fields(k), " ")
+		if k == "" || seen[strings.ToLower(k)] {
+			continue
+		}
+		if len([]rune(k)) > maxKeywordLen {
+			return nil, fmt.Errorf("a keyword is longer than %d characters", maxKeywordLen)
+		}
+		seen[strings.ToLower(k)] = true
+		out = append(out, k)
+	}
+	if len(out) > maxKeywords {
+		return nil, fmt.Errorf("at most %d keywords per chat", maxKeywords)
+	}
+	return out, nil
+}
+
+func (s *Service) ListBroadcastChats(ctx context.Context) ([]domain.BroadcastChat, error) {
+	return s.store.BroadcastChats(ctx)
+}
+
+func (s *Service) SaveBroadcastChat(ctx context.Context, c domain.BroadcastChat) (domain.BroadcastChat, error) {
+	ref, err := NormalizeChatRef(c.Ref)
+	if err != nil {
+		return c, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
+	}
+	c.Ref = ref
+	if c.Keywords, err = NormalizeKeywords(c.Keywords); err != nil {
+		return c, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
+	}
+	c.Note = strings.TrimSpace(c.Note)
+	c.Title = strings.TrimSpace(c.Title)
+	switch {
+	case len([]rune(c.Note)) > maxChatNote:
+		return c, fmt.Errorf("%w: the note is longer than %d characters", domain.ErrInvalid, maxChatNote)
+	case c.CooldownHours < 0 || c.CooldownHours > 8760:
+		return c, fmt.Errorf("%w: the pause between adverts must be 0-8760 hours", domain.ErrInvalid)
+	}
+	if c.ID == 0 {
+		all, err := s.store.BroadcastChats(ctx)
+		if err != nil {
+			return c, err
+		}
+		if len(all) >= maxBroadcastChats {
+			return c, fmt.Errorf("%w: at most %d chats", domain.ErrInvalid, maxBroadcastChats)
+		}
+	}
+	return s.store.SaveBroadcastChat(ctx, c)
+}
+
+func (s *Service) DeleteBroadcastChat(ctx context.Context, id int64) error {
+	return s.store.DeleteBroadcastChat(ctx, id)
+}
+
+// ImportResult is the outcome of a pasted list of chats.
+type ImportResult struct {
+	Created int      `json:"created"`
+	Skipped int      `json:"skipped"` // already in the list
+	Errors  []string `json:"errors"`
+}
+
+// ImportBroadcastChats adds chats from a pasted list, one per line: "@chat", or "@chat | word1, word2" to
+// give the chat its keywords. Keywords from the form apply to lines that have none of their own.
+func (s *Service) ImportBroadcastChats(ctx context.Context, text string, keywords []string, cooldownHours int) (ImportResult, error) {
+	res := ImportResult{Errors: []string{}}
+	base, err := NormalizeKeywords(keywords)
+	if err != nil {
+		return res, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
+	}
+	existing, err := s.store.BroadcastChats(ctx)
+	if err != nil {
+		return res, err
+	}
+	have := map[string]bool{}
+	for _, c := range existing {
+		have[strings.ToLower(c.Ref)] = true
+	}
+	lines := strings.Split(text, "\n")
+	if len(lines) > maxBroadcastChats {
+		return res, fmt.Errorf("%w: at most %d lines at once", domain.ErrInvalid, maxBroadcastChats)
+	}
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		refPart, kwPart, hasKw := strings.Cut(line, "|")
+		ref, err := NormalizeChatRef(refPart)
+		if err != nil {
+			res.Errors = append(res.Errors, line+": "+err.Error())
+			continue
+		}
+		if have[strings.ToLower(ref)] {
+			res.Skipped++
+			continue
+		}
+		kws := base
+		if hasKw {
+			if kws, err = NormalizeKeywords(strings.Split(kwPart, ",")); err != nil {
+				res.Errors = append(res.Errors, line+": "+err.Error())
+				continue
+			}
+		}
+		if _, err = s.SaveBroadcastChat(ctx, domain.BroadcastChat{Ref: ref, Keywords: kws, Enabled: true, CooldownHours: cooldownHours}); err != nil {
+			if errors.Is(err, domain.ErrInvalid) || errors.Is(err, domain.ErrConflict) {
+				res.Errors = append(res.Errors, line+": "+trimKindText(err))
+				continue
+			}
+			return res, err
+		}
+		have[strings.ToLower(ref)] = true
+		res.Created++
+	}
+	return res, nil
+}
+
+func trimKindText(err error) string {
+	msg := err.Error()
+	for _, k := range []error{domain.ErrInvalid, domain.ErrConflict} {
+		msg = strings.TrimPrefix(msg, k.Error()+": ")
+	}
+	return msg
+}
+
+// ---- text of one send ----
+
+// ComposeBroadcastText prepares the advert for one chat: the advert's invite link is swapped for the
+// link made for this send (so joins are counted per chat), and the chat's keywords the advert does not
+// contain yet are appended as a last line, so a moderation bot that requires them lets it stay.
+func ComposeBroadcastText(adHTML, adInvite, sendInvite string, keywords []string) string {
+	text := adHTML
+	if adInvite != "" && sendInvite != "" {
+		text = strings.ReplaceAll(text, adInvite, sendInvite)
+	}
+	plain := strings.ToLower(html.UnescapeString(tagRe.ReplaceAllString(text, " ")))
+	var missing []string
+	for _, k := range keywords {
+		if !strings.Contains(plain, strings.ToLower(k)) {
+			missing = append(missing, html.EscapeString(k))
+		}
+	}
+	if len(missing) > 0 {
+		text = strings.TrimRight(text, "\n ") + "\n\n" + strings.Join(missing, " ")
+	}
+	return text
+}
+
+// ---- runs ----
+
+// RunInput describes a new advertising pass. Empty ChatIDs means every enabled chat.
+type RunInput struct {
+	Name     string  `json:"name"`
+	AdIDs    []int64 `json:"ad_ids"`
+	ChatIDs  []int64 `json:"chat_ids"`
+	DelayMin int     `json:"delay_min"`
+	DelayMax int     `json:"delay_max"`
+	Paused   bool    `json:"paused"` // create it paused, start later
+}
+
+func (s *Service) ListBroadcastRuns(ctx context.Context) ([]domain.BroadcastRun, error) {
+	return s.store.BroadcastRuns(ctx, 100)
+}
+
+// RunDetail is a run with every send.
+type RunDetail struct {
+	domain.BroadcastRun
+	Sends []domain.BroadcastSend `json:"sends"`
+}
+
+func (s *Service) GetBroadcastRun(ctx context.Context, id int64) (RunDetail, error) {
+	r, err := s.store.BroadcastRun(ctx, id)
+	if err != nil {
+		return RunDetail{}, err
+	}
+	sends, err := s.store.BroadcastSends(ctx, id)
+	return RunDetail{BroadcastRun: r, Sends: sends}, err
+}
+
+// CreateBroadcastRun plans one send per chat. With several adverts they are dealt out to the chats in turn,
+// so each advert gets its own share of chats and the results can be compared.
+func (s *Service) CreateBroadcastRun(ctx context.Context, in RunInput) (domain.BroadcastRun, error) {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		name = "Рекламный проход"
+	}
+	if len([]rune(name)) > maxAdTitle {
+		return domain.BroadcastRun{}, fmt.Errorf("%w: the name is longer than %d characters", domain.ErrInvalid, maxAdTitle)
+	}
+	if in.DelayMin == 0 && in.DelayMax == 0 {
+		in.DelayMin, in.DelayMax = defaultDelayMin, defaultDelayMax
+	}
+	if in.DelayMin < 5 || in.DelayMax < in.DelayMin || in.DelayMax > 3600 {
+		return domain.BroadcastRun{}, fmt.Errorf("%w: the pause between sends must be 5-3600 seconds, max not below min", domain.ErrInvalid)
+	}
+	if len(in.AdIDs) == 0 {
+		return domain.BroadcastRun{}, fmt.Errorf("%w: choose at least one advert", domain.ErrInvalid)
+	}
+	seen := map[int64]bool{}
+	ads := make([]domain.AdPost, 0, len(in.AdIDs))
+	for _, id := range in.AdIDs {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		ad, err := s.store.AdPost(ctx, id)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return domain.BroadcastRun{}, fmt.Errorf("%w: advert %d was not found", domain.ErrInvalid, id)
+			}
+			return domain.BroadcastRun{}, err
+		}
+		if ad.Status == domain.AdRevoked {
+			return domain.BroadcastRun{}, fmt.Errorf("%w: the link of advert «%s» is revoked", domain.ErrInvalid, ad.Title)
+		}
+		ads = append(ads, ad)
+	}
+	all, err := s.store.BroadcastChats(ctx)
+	if err != nil {
+		return domain.BroadcastRun{}, err
+	}
+	want := map[int64]bool{}
+	for _, id := range in.ChatIDs {
+		want[id] = true
+	}
+	var plan []postgres.SendPlan
+	for _, c := range all {
+		if !c.Enabled || (len(want) > 0 && !want[c.ID]) {
+			continue
+		}
+		plan = append(plan, postgres.SendPlan{ChatID: c.ID, AdPostID: ads[len(plan)%len(ads)].ID})
+	}
+	if len(plan) == 0 {
+		return domain.BroadcastRun{}, fmt.Errorf("%w: no chats to send to: add chats and enable them", domain.ErrInvalid)
+	}
+	if len(plan) > maxRunSends {
+		return domain.BroadcastRun{}, fmt.Errorf("%w: at most %d chats in one pass", domain.ErrInvalid, maxRunSends)
+	}
+	status := domain.RunRunning
+	if in.Paused {
+		status = domain.RunPaused
+	}
+	id, err := s.store.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: name, Status: status, DelayMin: in.DelayMin, DelayMax: in.DelayMax}, plan)
+	if err != nil {
+		return domain.BroadcastRun{}, err
+	}
+	s.log.Info("broadcast run created", "run", id, "chats", len(plan), "ads", len(ads), "status", status)
+	return s.store.BroadcastRun(ctx, id)
+}
+
+// ControlBroadcastRun pauses, resumes or cancels a run, or queues its failed sends again.
+func (s *Service) ControlBroadcastRun(ctx context.Context, id int64, action string) (domain.BroadcastRun, error) {
+	r, err := s.store.BroadcastRun(ctx, id)
+	if err != nil {
+		return r, err
+	}
+	switch action {
+	case "pause":
+		if r.Status != domain.RunRunning {
+			return r, fmt.Errorf("%w: the run is not running", domain.ErrConflict)
+		}
+		err = s.store.SetBroadcastRunStatus(ctx, id, domain.RunPaused)
+	case "resume":
+		if r.Status != domain.RunPaused {
+			return r, fmt.Errorf("%w: the run is not paused", domain.ErrConflict)
+		}
+		err = s.store.SetBroadcastRunStatus(ctx, id, domain.RunRunning)
+	case "cancel":
+		if r.Status == domain.RunDone || r.Status == domain.RunCancelled {
+			return r, fmt.Errorf("%w: the run is already over", domain.ErrConflict)
+		}
+		if err = s.store.SetBroadcastRunStatus(ctx, id, domain.RunCancelled); err == nil {
+			err = s.store.SkipQueuedSends(ctx, id, "run cancelled")
+		}
+	case "retry":
+		if r.Status == domain.RunCancelled {
+			return r, fmt.Errorf("%w: the run was cancelled", domain.ErrConflict)
+		}
+		var n int64
+		if n, err = s.store.RetryBroadcastSends(ctx, id); err == nil && n == 0 {
+			return r, fmt.Errorf("%w: there are no failed sends to retry", domain.ErrConflict)
+		}
+		if err == nil && r.Status == domain.RunDone {
+			err = s.store.SetBroadcastRunStatus(ctx, id, domain.RunRunning)
+		}
+	default:
+		return r, fmt.Errorf("%w: unknown action", domain.ErrInvalid)
+	}
+	if err != nil {
+		return r, err
+	}
+	return s.store.BroadcastRun(ctx, id)
+}
+
+// ---- the worker ----
+
+// RunBroadcast sends one advert at a time, with a random pause between sends, and checks afterwards
+// whether the adverts survived. It runs until the context ends.
+func (s *Service) RunBroadcast(ctx context.Context) {
+	if s.bot == nil || !s.bot.Configured() {
+		return
+	}
+	if n, err := s.store.RecoverBroadcastSends(ctx); err != nil {
+		s.log.Warn("broadcast: interrupted sends not recovered", "err", err)
+	} else if n > 0 {
+		s.log.Warn("broadcast: sends interrupted by a restart were marked failed", "count", n)
+	}
+	t := time.NewTicker(3 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		if !s.bot.Ready() {
+			continue
+		}
+		s.broadcastStep(ctx)
+		s.checkStep(ctx)
+	}
+}
+
+// pause picks the wait after a send, inside the run's bounds.
+func pause(r domain.BroadcastRun) time.Duration {
+	span := r.DelayMax - r.DelayMin
+	secs := r.DelayMin
+	if span > 0 {
+		secs += rand.IntN(span + 1)
+	}
+	return time.Duration(secs) * time.Second
+}
+
+func (s *Service) broadcastStep(ctx context.Context) {
+	send, run, ok, err := s.store.ClaimBroadcastSend(ctx, s.now())
+	if err != nil {
+		s.log.Warn("broadcast: claim failed", "err", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	wait, pace := s.processSend(ctx, send, run)
+	if pace {
+		next := s.now().Add(wait)
+		if wait == 0 {
+			next = s.now().Add(pause(run))
+		}
+		if err := s.store.SetBroadcastRunNext(context.WithoutCancel(ctx), run.ID, next); err != nil {
+			s.log.Warn("broadcast: pause not saved", "run", run.ID, "err", err)
+		}
+	}
+	if done, err := s.store.FinishRunIfDone(context.WithoutCancel(ctx), run.ID); err != nil {
+		s.log.Warn("broadcast: run not closed", "run", run.ID, "err", err)
+	} else if done {
+		s.log.Info("broadcast run finished", "run", run.ID)
+	}
+}
+
+// processSend posts one advert. pace tells the worker to wait before the next send; wait > 0 is an
+// explicit wait (Telegram's flood control), 0 means the run's usual random pause.
+func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, run domain.BroadcastRun) (wait time.Duration, pace bool) {
+	bg := context.WithoutCancel(ctx)
+	log := s.log.With("run", run.ID, "send", send.ID, "chat", send.ChatRef)
+	end := func(status, msg string) {
+		if err := s.store.MarkSendEnded(bg, send.ID, status, msg); err != nil {
+			log.Warn("broadcast: result not saved", "err", err)
+		}
+	}
+	chat, err := s.store.BroadcastChat(bg, send.ChatID)
+	if err != nil {
+		end(domain.SendFailed, "the chat was removed")
+		return 0, false
+	}
+	if !chat.Enabled {
+		end(domain.SendSkipped, "the chat is disabled")
+		return 0, false
+	}
+	if chat.CooldownHours > 0 {
+		if last, err := s.store.LastChatSend(bg, chat.ID); err == nil && !last.IsZero() && s.now().Sub(last) < time.Duration(chat.CooldownHours)*time.Hour {
+			end(domain.SendSkipped, fmt.Sprintf("an advert was sent here less than %d h ago", chat.CooldownHours))
+			return 0, false
+		}
+	}
+	ad, err := s.store.AdPost(bg, send.AdPostID)
+	if err != nil {
+		end(domain.SendFailed, "the advert was removed")
+		return 0, false
+	}
+	if ad.Status == domain.AdRevoked {
+		end(domain.SendFailed, "the advert's link is revoked")
+		return 0, false
+	}
+
+	fail := func(stage string, err error) (time.Duration, bool) {
+		var fe *userbot.FloodError
+		if errors.As(err, &fe) {
+			// Telegram asks to slow down: try this send again after the wait.
+			wait := fe.Wait + 5*time.Second
+			log.Warn("broadcast: flood wait", "stage", stage, "wait", wait.String())
+			if rerr := s.store.RequeueSend(bg, send.ID, "Telegram flood wait, retrying"); rerr != nil {
+				log.Warn("broadcast: send not requeued", "err", rerr)
+			}
+			return wait, true
+		}
+		msg := stage + ": " + err.Error()
+		log.Warn("broadcast: send failed", "stage", stage, "err", err)
+		end(domain.SendFailed, msg)
+		_ = s.store.SetChatError(bg, chat.ID, msg)
+		return 0, true
+	}
+
+	// 1. get into the chat
+	info, err := s.bot.Join(ctx, chat.Ref)
+	if err != nil {
+		return fail("join", err)
+	}
+	if err = s.store.MarkChatJoined(bg, chat.ID, info.Title); err != nil {
+		log.Warn("broadcast: chat not updated", "err", err)
+	}
+
+	// 2. an invite link of its own for this chat, so the joins from it are counted per chat
+	ch, err := s.store.Channel(bg, ad.ChannelID)
+	if err != nil {
+		return fail("channel", err)
+	}
+	token, err := s.channelToken(ch)
+	if err != nil {
+		return fail("channel", err)
+	}
+	link, err := s.tg.CreateInviteLink(ctx, token, ch.ChatID, fmt.Sprintf("#%d %s", run.ID, firstNonEmpty(info.Title, chat.Ref)))
+	if err != nil {
+		return fail("invite link", inviteError(err))
+	}
+	if err = s.store.SetSendLink(bg, send.ID, link.InviteLink); err != nil {
+		return fail("invite link", err)
+	}
+	revoke := func() {
+		if rerr := s.tg.RevokeInviteLink(bg, token, ch.ChatID, link.InviteLink); rerr != nil {
+			log.Warn("broadcast: unused invite link not revoked", "err", rerr)
+		}
+	}
+
+	// 3. the text with the chat's keywords, and the picture when the caption fits
+	text := ComposeBroadcastText(ad.HTML, ad.InviteLink, link.InviteLink, chat.Keywords)
+	var img *userbot.Image
+	if ad.ImageID != nil && plainLength(text) <= captionLimit {
+		data, ierr := s.store.AdImage(bg, *ad.ImageID)
+		if ierr != nil {
+			revoke()
+			return fail("picture", ierr)
+		}
+		img = &userbot.Image{Name: "ad" + imageExt(data.ContentType), Data: data.Data}
+	}
+	if n := plainLength(text); n > telegramLimit {
+		revoke()
+		return fail("text", fmt.Errorf("the text has %d characters, a message allows %d", n, telegramLimit))
+	}
+
+	// 4. post it
+	msgID, err := s.bot.Send(ctx, chat.Ref, text, img)
+	if err != nil {
+		revoke()
+		return fail("send", err)
+	}
+	if err = s.store.MarkSendSent(bg, send.ID, int64(msgID), link.InviteLink); err != nil {
+		log.Error("broadcast: sent but not saved", "message", msgID, "err", err)
+	}
+	_ = s.store.SetChatError(bg, chat.ID, "")
+	log.Info("broadcast: sent", "message", msgID, "ad", ad.ID)
+	return 0, true
+}
+
+func firstNonEmpty(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
+// checkStep looks for adverts that were deleted after posting; a few per pass, so it never competes
+// with sending for Telegram's rate limits.
+func (s *Service) checkStep(ctx context.Context) {
+	due, err := s.store.SendsToCheck(ctx, checkFirst, checkSecond, 3)
+	if err != nil {
+		s.log.Warn("broadcast: checks unavailable", "err", err)
+		return
+	}
+	bg := context.WithoutCancel(ctx)
+	for _, x := range due {
+		if x.MessageID == nil {
+			continue
+		}
+		alive, err := s.bot.Exists(ctx, x.ChatRef, int(*x.MessageID))
+		var fe *userbot.FloodError
+		switch {
+		case errors.As(err, &fe):
+			return
+		case err != nil:
+			s.log.Warn("broadcast: check failed", "send", x.ID, "chat", x.ChatRef, "err", err)
+			_ = s.store.SkipSendCheck(bg, x.ID)
+		default:
+			if !alive {
+				s.log.Info("broadcast: advert was deleted", "send", x.ID, "chat", x.ChatRef)
+			}
+			_ = s.store.SaveSendCheck(bg, x.ID, alive)
+		}
+	}
+}

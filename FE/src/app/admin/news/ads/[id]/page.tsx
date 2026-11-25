@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import NewsNav from "@/components/news/NewsNav";
+import AdsNav from "@/components/news/AdsNav";
 import AdPreview from "@/components/news/AdPreview";
 import AdNewsPicker, { type PickedNews } from "@/components/news/AdNewsPicker";
 import ConfirmAction from "@/components/ui/ConfirmAction";
@@ -78,6 +79,7 @@ export default function AdPage() {
     return (
       <div className="flex flex-col gap-5 p-4 sm:p-6">
         <NewsNav />
+        <AdsNav />
         {error ? <p role="alert" className="text-sm text-red-400">{error}</p> : <p className="text-sm text-slate-400">Загрузка…</p>}
       </div>
     );
@@ -96,6 +98,7 @@ export default function AdPage() {
         <Link href="/admin/news/ads" className="text-sm text-sky-300 hover:underline">← к рекламным постам</Link>
       </div>
       <NewsNav />
+      <AdsNav />
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-400">{notice}</p>}
 

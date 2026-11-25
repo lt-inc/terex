@@ -3,6 +3,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import NewsNav from "@/components/news/NewsNav";
+import AdsNav from "@/components/news/AdsNav";
 import AdPreview from "@/components/news/AdPreview";
 import AdNewsPicker, { type PickedNews } from "@/components/news/AdNewsPicker";
 import { adImageURL, createAd, fetchAdTemplates } from "@/lib/news";
@@ -65,6 +66,7 @@ function NewAd() {
         <Link href="/admin/news/ads" className="text-sm text-sky-300 hover:underline">← к рекламным постам</Link>
       </div>
       <NewsNav />
+      <AdsNav />
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {templates === null && <p className="text-sm text-slate-400">Загрузка…</p>}
       {templates?.length === 0 && (
