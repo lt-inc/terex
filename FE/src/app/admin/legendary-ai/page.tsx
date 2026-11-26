@@ -151,7 +151,7 @@ export default function LegendaryAIPage() {
             <table className="w-full text-left text-xs">
               <thead className="text-slate-400"><tr><th className="pb-2 pr-3">ltID user</th><th className="pb-2 pr-3">Запр.</th><th className="pb-2 pr-3">OpenRouter</th><th className="pb-2">Списано, кр.</th></tr></thead>
               <tbody className="divide-y divide-slate-700">
-                {spend.top_users.map((u) => (<tr key={u.user_id}><td className="py-1.5 pr-3 font-mono">{u.user_id}</td><td className="pr-3">{num(u.requests)}</td><td className="pr-3">{usd(u.upstream_usd)}</td><td>{credits(u.charged_milli)}</td></tr>))}
+                {(spend.top_users ?? []).map((u) => (<tr key={u.user_id}><td className="py-1.5 pr-3 font-mono">{u.user_id}</td><td className="pr-3">{num(u.requests)}</td><td className="pr-3">{usd(u.upstream_usd)}</td><td>{credits(u.charged_milli)}</td></tr>))}
               </tbody>
             </table>
           </section>
