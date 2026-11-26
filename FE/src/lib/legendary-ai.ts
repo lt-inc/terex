@@ -1,0 +1,52 @@
+import { request } from "./api";
+import type { LAIKeyState, LAIKeyStatus, LAISettings, LAISettingsResponse, LAISpend, LAISpendRow } from "@/types/legendary-ai";
+
+const json = (method: string, data: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
+
+export const fetchLAISettings = () => request<LAISettingsResponse>("/legendary-ai/settings");
+export const saveLAISettings = (s: LAISettings) => request<{ settings: LAISettings }>("/legendary-ai/settings", json("PUT", s));
+export const fetchLAIKeyStatus = () => request<LAIKeyStatus>("/legendary-ai/openrouter");
+export const saveLAIKey = (key: string) => request<{ openrouter: LAIKeyState }>("/legendary-ai/openrouter/key", json("PUT", { key }));
+export const deleteLAIKey = () => request<{ openrouter: LAIKeyState }>("/legendary-ai/openrouter/key", { method: "DELETE" });
+export const fetchLAISpend = (days: number) => request<LAISpend>(`/legendary-ai/spend?days=${days}`);
+
+/** Balances and charges are stored in millicredits (1 credit = 1000). */
+export const credits = (milli: number) => (milli / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+export const usd = (v: number | null | undefined) => (v == null ? "—" : `$${v.toFixed(v < 1 ? 4 : 2)}`);
+
+export interface Margin {
+  costCredits: number; // what OpenRouter charged us, expressed in credits at the current rate
+  chargedCredits: number;
+  marginCredits: number;
+  marginPct: number | null;
+}
+
+/** Margin in credits: what customers paid minus what the calls cost us at `creditsPerUSD`. */
+export function margin(upstreamUSD: number, chargedMilli: number, creditsPerUSD: number): Margin {
+  const costCredits = upstreamUSD * creditsPerUSD;
+  const chargedCredits = chargedMilli / 1000;
+  const marginCredits = chargedCredits - costCredits;
+  return { costCredits, chargedCredits, marginCredits, marginPct: chargedCredits > 0 ? (marginCredits / chargedCredits) * 100 : null };
+}
+
+export function byModel(rows: LAISpendRow[]) {
+  const map = new Map<string, LAISpendRow>();
+  for (const r of rows) {
+    const t = map.get(r.model) ?? { day: "", model: r.model, requests: 0, input_tokens: 0, output_tokens: 0, upstream_usd: 0, charged_milli: 0 };
+    t.requests += r.requests; t.input_tokens += r.input_tokens; t.output_tokens += r.output_tokens;
+    t.upstream_usd += r.upstream_usd; t.charged_milli += r.charged_milli;
+    map.set(r.model, t);
+  }
+  return [...map.values()].sort((a, b) => b.upstream_usd - a.upstream_usd);
+}
+
+export function byDay(rows: LAISpendRow[]) {
+  const map = new Map<string, LAISpendRow>();
+  for (const r of rows) {
+    const day = r.day.slice(0, 10);
+    const t = map.get(day) ?? { day, model: "", requests: 0, input_tokens: 0, output_tokens: 0, upstream_usd: 0, charged_milli: 0 };
+    t.requests += r.requests; t.upstream_usd += r.upstream_usd; t.charged_milli += r.charged_milli;
+    map.set(day, t);
+  }
+  return [...map.values()].sort((a, b) => b.day.localeCompare(a.day));
+}

@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
+import LegendaryKeyCard from "@/components/legendary-ai/KeyCard";
 import ProviderCard from "@/components/llm/ProviderCard";
 import UsageDashboard from "@/components/llm/UsageDashboard";
 import { SCOPE_LABEL, USAGE_LABEL, USAGE_SOURCES, fetchLLMModels, fetchLLMOverview, fetchLLMUsage } from "@/lib/llm";
@@ -63,6 +64,8 @@ export default function AIPage() {
           ) : null;
         })}
       </div>
+
+      <LegendaryKeyCard />
 
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-2 text-lg font-semibold">Расход</h2>
