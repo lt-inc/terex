@@ -20,6 +20,7 @@ type Venue struct {
 	Title    string `json:"title"`
 	Username string `json:"username"`
 	URL      string `json:"url"`
+	Members  int64  `json:"subscribers"`
 }
 
 type Searcher interface {

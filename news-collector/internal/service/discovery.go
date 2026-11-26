@@ -17,6 +17,8 @@ import (
 
 const searchPhrases = 6
 const searchBudget = 12 // logical searches across all channels per UTC day
+const minSearchMembers = 100
+
 var searchLanguage = regexp.MustCompile(`^[a-z]{2,3}$`)
 var publicChatLink = regexp.MustCompile(`(?i)^(?:@|(?:https?://)?(?:t|telegram)\.me/)?[a-z][a-z0-9_]{3,31}/?$`)
 
@@ -131,7 +133,7 @@ func (s *Service) searchStep(ctx context.Context) {
 			break
 		}
 		for _, v := range found {
-			if v.Type != "group" || !usernameRe.MatchString(strings.TrimPrefix(v.Username, "@")) {
+			if v.Type != "group" || v.Members < minSearchMembers || !usernameRe.MatchString(strings.TrimPrefix(v.Username, "@")) {
 				continue
 			}
 			ref, _ := NormalizeChatRef(v.Username)
