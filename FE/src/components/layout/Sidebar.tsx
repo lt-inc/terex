@@ -112,6 +112,12 @@ const ADMIN_GROUPS = [
     label: "AI",
     links: [{ href: "/admin/ai", label: "Модели и расход" }],
   },
+  {
+    key: "legendary-ai",
+    icon: "ai",
+    label: "Legendary AI",
+    links: [{ href: "/admin/legendary-ai", label: "Настройки и расход" }],
+  },
 ];
 
 const activePath = (pathname: string, href: string) =>
