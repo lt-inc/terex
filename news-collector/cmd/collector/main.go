@@ -14,6 +14,7 @@ import (
 	"time"
 	_ "time/tzdata"
 
+	"terex/news-collector/internal/repository/discovery"
 	"terex/news-collector/internal/repository/extract"
 	"terex/news-collector/internal/repository/feed"
 	"terex/news-collector/internal/repository/images"
@@ -132,6 +133,14 @@ func main() {
 	prometheus.MustRegister(svc.MetricsCollector())
 	go svc.Run(ctx)
 	go svc.RunAdTracker(ctx)
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("NEWS_CHAT_SEARCH_PROVIDER"))) {
+	case "chatcrawler":
+		svc.WithChatSearch(discovery.NewChatCrawler())
+		go svc.RunChatSearch(ctx)
+	case "", "off":
+	default:
+		log.Warn("chat search disabled: unknown provider")
+	}
 
 	// The userbot (a Telegram user account) posts adverts into chats. Without API id/hash and the secret key
 	// (the session is stored encrypted) it stays off and the panel says so.

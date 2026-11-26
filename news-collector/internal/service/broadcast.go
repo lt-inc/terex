@@ -26,7 +26,8 @@ type UserBot interface {
 	SubmitPassword(ctx context.Context, password string) error
 	Logout(ctx context.Context, forget func(context.Context) error) error
 	Join(ctx context.Context, ref string) (userbot.Chat, error)
-	Send(ctx context.Context, ref, text string, img *userbot.Image) (int, error)
+	SendJoined(ctx context.Context, chat userbot.Chat, text string, img *userbot.Image) (int, error)
+	WatchSubscription(moderator int64) *userbot.SubscriptionWatch
 	Exists(ctx context.Context, ref string, id int) (bool, error)
 }
 
@@ -132,10 +133,11 @@ func NormalizeChatRef(raw string) (string, error) {
 		if !strings.HasPrefix(ref, "http") {
 			ref = "https://" + ref
 		}
-		return ref, nil
+		i := strings.Index(ref, ".me/")
+		return "https://t.me/" + strings.Replace(ref[i+4:], "joinchat/", "+", 1), nil
 	}
 	name := strings.TrimPrefix(ref, "@")
-	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/", "https://telegram.me/", "telegram.me/"} {
+	for _, prefix := range []string{"https://t.me/", "http://t.me/", "t.me/", "https://telegram.me/", "http://telegram.me/", "telegram.me/"} {
 		if strings.HasPrefix(strings.ToLower(name), prefix) {
 			name = name[len(prefix):]
 			break
@@ -148,7 +150,14 @@ func NormalizeChatRef(raw string) (string, error) {
 	if !usernameRe.MatchString(name) {
 		return "", fmt.Errorf("%q is not a chat: use @name, t.me/name or an invite link t.me/+…", raw)
 	}
-	return "@" + name, nil
+	return "@" + strings.ToLower(name), nil
+}
+
+func broadcastRefKey(ref string) string {
+	if strings.HasPrefix(ref, "@") {
+		return strings.ToLower(ref)
+	}
+	return ref
 }
 
 // NormalizeKeywords trims, drops empties and duplicates (case-insensitive) and enforces the limits.
@@ -181,17 +190,33 @@ func (s *Service) SaveBroadcastChat(ctx context.Context, c domain.BroadcastChat)
 	if err != nil {
 		return c, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 	}
+	if c.ID != 0 {
+		existing, lookup := s.store.BroadcastChat(ctx, c.ID)
+		if lookup != nil {
+			return c, lookup
+		}
+		oldRef, parse := NormalizeChatRef(existing.Ref)
+		if parse != nil || oldRef != ref {
+			return c, fmt.Errorf("%w: the chat reference cannot be changed", domain.ErrConflict)
+		}
+		ref = existing.Ref
+	}
 	c.Ref = ref
 	if c.Keywords, err = NormalizeKeywords(c.Keywords); err != nil {
 		return c, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 	}
 	c.Note = strings.TrimSpace(c.Note)
+	c.RulesURL = strings.TrimSpace(c.RulesURL)
 	c.Title = strings.TrimSpace(c.Title)
 	switch {
 	case len([]rune(c.Note)) > maxChatNote:
 		return c, fmt.Errorf("%w: the note is longer than %d characters", domain.ErrInvalid, maxChatNote)
+	case c.RulesURL != "" && !validRulesURL(c.RulesURL):
+		return c, fmt.Errorf("%w: enter an HTTPS link to the rules", domain.ErrInvalid)
 	case c.CooldownHours < 0 || c.CooldownHours > 8760:
 		return c, fmt.Errorf("%w: the pause between adverts must be 0-8760 hours", domain.ErrInvalid)
+	case c.ModeratorID < 0:
+		return c, fmt.Errorf("%w: moderator must be a numeric Telegram user ID", domain.ErrInvalid)
 	}
 	if c.ID == 0 {
 		all, err := s.store.BroadcastChats(ctx)
@@ -218,7 +243,7 @@ type ImportResult struct {
 
 // ImportBroadcastChats adds chats from a pasted list, one per line: "@chat", or "@chat | word1, word2" to
 // give the chat its keywords. Keywords from the form apply to lines that have none of their own.
-func (s *Service) ImportBroadcastChats(ctx context.Context, text string, keywords []string, cooldownHours int) (ImportResult, error) {
+func (s *Service) ImportBroadcastChats(ctx context.Context, text string, keywords []string, cooldownHours int, scope ...domain.BroadcastChat) (ImportResult, error) {
 	res := ImportResult{Errors: []string{}}
 	base, err := NormalizeKeywords(keywords)
 	if err != nil {
@@ -230,7 +255,10 @@ func (s *Service) ImportBroadcastChats(ctx context.Context, text string, keyword
 	}
 	have := map[string]bool{}
 	for _, c := range existing {
-		have[strings.ToLower(c.Ref)] = true
+		ref, err := NormalizeChatRef(c.Ref)
+		if err == nil {
+			have[broadcastRefKey(ref)] = true
+		}
 	}
 	lines := strings.Split(text, "\n")
 	if len(lines) > maxBroadcastChats {
@@ -247,7 +275,7 @@ func (s *Service) ImportBroadcastChats(ctx context.Context, text string, keyword
 			res.Errors = append(res.Errors, line+": "+err.Error())
 			continue
 		}
-		if have[strings.ToLower(ref)] {
+		if have[broadcastRefKey(ref)] {
 			res.Skipped++
 			continue
 		}
@@ -258,14 +286,18 @@ func (s *Service) ImportBroadcastChats(ctx context.Context, text string, keyword
 				continue
 			}
 		}
-		if _, err = s.SaveBroadcastChat(ctx, domain.BroadcastChat{Ref: ref, Keywords: kws, Enabled: true, CooldownHours: cooldownHours}); err != nil {
+		c := domain.BroadcastChat{Ref: ref, Keywords: kws, Enabled: true, CooldownHours: cooldownHours}
+		if len(scope) > 0 {
+			c.ChannelIDs, c.AllChannels = scope[0].ChannelIDs, scope[0].AllChannels
+		}
+		if _, err = s.SaveBroadcastChat(ctx, c); err != nil {
 			if errors.Is(err, domain.ErrInvalid) || errors.Is(err, domain.ErrConflict) {
 				res.Errors = append(res.Errors, line+": "+trimKindText(err))
 				continue
 			}
 			return res, err
 		}
-		have[strings.ToLower(ref)] = true
+		have[broadcastRefKey(ref)] = true
 		res.Created++
 	}
 	return res, nil
@@ -304,14 +336,15 @@ func ComposeBroadcastText(adHTML, adInvite, sendInvite string, keywords []string
 
 // ---- runs ----
 
-// RunInput describes a new advertising pass. Empty ChatIDs means every enabled chat.
+// RunInput describes a pass with an explicit recipient list.
 type RunInput struct {
-	Name     string  `json:"name"`
-	AdIDs    []int64 `json:"ad_ids"`
-	ChatIDs  []int64 `json:"chat_ids"`
-	DelayMin int     `json:"delay_min"`
-	DelayMax int     `json:"delay_max"`
-	Paused   bool    `json:"paused"` // create it paused, start later
+	Name      string  `json:"name"`
+	ChannelID int64   `json:"channel_id"`
+	AdIDs     []int64 `json:"ad_ids"`
+	ChatIDs   []int64 `json:"chat_ids"`
+	DelayMin  int     `json:"delay_min"`
+	DelayMax  int     `json:"delay_max"`
+	Paused    bool    `json:"paused"` // create it paused, start later
 }
 
 func (s *Service) ListBroadcastRuns(ctx context.Context) ([]domain.BroadcastRun, error) {
@@ -352,6 +385,9 @@ func (s *Service) CreateBroadcastRun(ctx context.Context, in RunInput) (domain.B
 	if len(in.AdIDs) == 0 {
 		return domain.BroadcastRun{}, fmt.Errorf("%w: choose at least one advert", domain.ErrInvalid)
 	}
+	if in.ChannelID <= 0 || len(in.ChatIDs) == 0 || len(in.ChatIDs) > maxRunSends {
+		return domain.BroadcastRun{}, fmt.Errorf("%w: choose a channel and 1-%d chats explicitly", domain.ErrInvalid, maxRunSends)
+	}
 	seen := map[int64]bool{}
 	ads := make([]domain.AdPost, 0, len(in.AdIDs))
 	for _, id := range in.AdIDs {
@@ -369,6 +405,9 @@ func (s *Service) CreateBroadcastRun(ctx context.Context, in RunInput) (domain.B
 		if ad.Status == domain.AdRevoked {
 			return domain.BroadcastRun{}, fmt.Errorf("%w: the link of advert «%s» is revoked", domain.ErrInvalid, ad.Title)
 		}
+		if ad.ChannelID != in.ChannelID {
+			return domain.BroadcastRun{}, fmt.Errorf("%w: advert %d belongs to another channel", domain.ErrInvalid, id)
+		}
 		ads = append(ads, ad)
 	}
 	all, err := s.store.BroadcastChats(ctx)
@@ -381,22 +420,22 @@ func (s *Service) CreateBroadcastRun(ctx context.Context, in RunInput) (domain.B
 	}
 	var plan []postgres.SendPlan
 	for _, c := range all {
-		if !c.Enabled || (len(want) > 0 && !want[c.ID]) {
+		if !want[c.ID] {
 			continue
+		}
+		if !c.Eligible(in.ChannelID) {
+			return domain.BroadcastRun{}, fmt.Errorf("%w: chat %d is disabled or outside the selected channel", domain.ErrConflict, c.ID)
 		}
 		plan = append(plan, postgres.SendPlan{ChatID: c.ID, AdPostID: ads[len(plan)%len(ads)].ID})
 	}
-	if len(plan) == 0 {
-		return domain.BroadcastRun{}, fmt.Errorf("%w: no chats to send to: add chats and enable them", domain.ErrInvalid)
-	}
-	if len(plan) > maxRunSends {
-		return domain.BroadcastRun{}, fmt.Errorf("%w: at most %d chats in one pass", domain.ErrInvalid, maxRunSends)
+	if len(plan) != len(want) {
+		return domain.BroadcastRun{}, fmt.Errorf("%w: a selected chat was removed", domain.ErrConflict)
 	}
 	status := domain.RunRunning
 	if in.Paused {
 		status = domain.RunPaused
 	}
-	id, err := s.store.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: name, Status: status, DelayMin: in.DelayMin, DelayMax: in.DelayMax}, plan)
+	id, err := s.store.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: name, ChannelID: &in.ChannelID, Status: status, DelayMin: in.DelayMin, DelayMax: in.DelayMax}, plan)
 	if err != nil {
 		return domain.BroadcastRun{}, err
 	}
@@ -547,6 +586,10 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 		end(domain.SendFailed, "the advert's link is revoked")
 		return 0, false
 	}
+	if !chat.Eligible(ad.ChannelID) || (run.ChannelID != nil && *run.ChannelID != ad.ChannelID) {
+		end(domain.SendSkipped, "the chat no longer belongs to the advertised channel")
+		return 0, false
+	}
 
 	fail := func(stage string, err error) (time.Duration, bool) {
 		var fe *userbot.FloodError
@@ -566,13 +609,64 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 		return 0, true
 	}
 
-	// 1. get into the chat
+	// 1. Get into the chat. Watch only an opted-in, configured moderator.
+	var watch *userbot.SubscriptionWatch
+	if chat.ModeratorID > 0 && send.SubscriptionChannelID == nil {
+		watch = s.bot.WatchSubscription(chat.ModeratorID)
+		if watch != nil {
+			defer watch.Close()
+		}
+	}
+	joinStarted := s.now()
 	info, err := s.bot.Join(ctx, chat.Ref)
 	if err != nil {
 		return fail("join", err)
 	}
-	if err = s.store.MarkChatJoined(bg, chat.ID, info.Title); err != nil {
-		log.Warn("broadcast: chat not updated", "err", err)
+	if err = s.store.MarkChatJoined(bg, chat.ID, info.Title, info.GroupChannelID()); err != nil {
+		if errors.Is(err, domain.ErrConflict) {
+			return fail("join", errors.New("Telegram group is different or is already in the catalog"))
+		}
+		log.Warn("broadcast: could not verify chat identity", "err", err)
+		return fail("join", errors.New("could not verify the chat identity"))
+	}
+	manualGate := func(reason string) {
+		if err := s.store.SetSubscriptionState(bg, send.ID, "manual", reason); err != nil {
+			log.Warn("subscription result not saved", "err", err)
+		}
+		log.Info("subscription needs review", "reason", reason)
+	}
+	subscribe := func(g *userbot.SubscriptionGate) error {
+		if err := s.checkBroadcastBeforeSend(ctx, send.ID); err != nil {
+			return err
+		}
+		ok, err := s.store.ReserveSubscription(ctx, send.ID, g.AccountID, g.ChannelID, chat.ModeratorID, g.Joined)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("subscription limit reached or send no longer allowed")
+		}
+		if err = g.Subscribe(ctx); err != nil {
+			return err
+		}
+		return s.store.SetSubscriptionState(bg, send.ID, "subscribed", "")
+	}
+	earlySubscription := false
+	if watch != nil {
+		gate, err := watch.Find(ctx, info, 0, joinStarted, 2*time.Second)
+		if err != nil {
+			manualGate("Не удалось проверить уведомление модератора или ссылку на канал.")
+			end(domain.SendFailed, "subscription requirement needs manual review")
+			return 0, true
+		}
+		if gate != nil {
+			if err = subscribe(gate); err != nil {
+				manualGate("Telegram не подтвердил подписку или достигнут лимит подписок.")
+				end(domain.SendFailed, "mandatory subscription was not confirmed")
+				return 0, true
+			}
+			earlySubscription = true
+		}
 	}
 
 	// 2. an invite link of its own for this chat, so the joins from it are counted per chat
@@ -613,11 +707,78 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 		return fail("text", fmt.Errorf("the text has %d characters, a message allows %d", n, telegramLimit))
 	}
 
-	// 4. post it
-	msgID, err := s.bot.Send(ctx, chat.Ref, text, img)
-	if err != nil {
+	// 4. Post to the same resolved peer. Unknown results retain their link and are never replayed.
+	if err = s.checkBroadcastBeforeSend(ctx, send.ID); err != nil {
+		revoke()
+		end(domain.SendSkipped, err.Error())
+		return 0, false
+	}
+	uncertain := func() {
+		if err := s.store.MarkBroadcastUncertain(bg, send.ID, "Telegram send result is unknown; check the chat before posting again"); err != nil {
+			log.Error("could not save uncertain broadcast result", "err", err)
+		}
+	}
+	sendStarted := s.now()
+	msgID, err := s.bot.SendJoined(ctx, info, text, img)
+	definite := userbot.IsDefiniteWriteRejection(err)
+	var flood *userbot.FloodError
+	if errors.As(err, &flood) && !earlySubscription {
 		revoke()
 		return fail("send", err)
+	}
+	if (err != nil && !definite) || err == nil && msgID <= 0 {
+		uncertain()
+		return 0, true
+	}
+	if watch != nil && msgID > 0 {
+		if err := s.store.RecordFirstBroadcastReceipt(bg, send.ID, msgID); err != nil {
+			uncertain()
+			return 0, true
+		}
+	}
+	if watch != nil {
+		gate, gateErr := watch.Find(ctx, info, msgID, sendStarted, 7*time.Second)
+		if gateErr != nil {
+			manualGate("Условие подписки или удаление исходного сообщения не подтверждено.")
+		} else if gate != nil {
+			if earlySubscription || gate.Joined {
+				manualGate("Модератор по-прежнему ограничивает публикацию после подписки.")
+				end(domain.SendFailed, "subscription requirement still blocks the send")
+				return 0, true
+			}
+			if err := subscribe(gate); err != nil {
+				manualGate("Telegram не подтвердил подписку или достигнут лимит подписок.")
+				end(domain.SendFailed, "mandatory subscription was not confirmed")
+				return 0, true
+			}
+			if err := s.checkBroadcastBeforeSend(ctx, send.ID); err != nil {
+				end(domain.SendSkipped, err.Error())
+				return 0, false
+			}
+			ok, err := s.store.ReserveSubscriptionRetry(ctx, send.ID, chat.ModeratorID)
+			if err != nil || !ok {
+				manualGate("Проход или чат изменился, либо право на повтор уже использовано.")
+				end(domain.SendSkipped, "subscription retry is no longer allowed")
+				return 0, false
+			}
+			// Use a fresh Telegram random ID for this intentional resend, keeping the attribution link.
+			msgID, err = s.bot.SendJoined(ctx, info, text, img)
+			if err != nil || msgID <= 0 {
+				manualGate("Повторная отправка не подтверждена.")
+				if userbot.IsDefiniteWriteRejection(err) || errors.As(err, &flood) {
+					end(domain.SendFailed, "Telegram refused the single retry")
+				} else {
+					uncertain()
+				}
+				return 0, true
+			}
+			definite = false
+		}
+	}
+	if definite {
+		revoke()
+		end(domain.SendFailed, "Telegram refused to post in this chat")
+		return 0, true
 	}
 	if err = s.store.MarkSendSent(bg, send.ID, int64(msgID), link.InviteLink); err != nil {
 		log.Error("broadcast: sent but not saved", "message", msgID, "err", err)
@@ -625,6 +786,17 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 	_ = s.store.SetChatError(bg, chat.ID, "")
 	log.Info("broadcast: sent", "message", msgID, "ad", ad.ID)
 	return 0, true
+}
+
+func (s *Service) checkBroadcastBeforeSend(ctx context.Context, id int64) error {
+	ok, err := s.store.CanSendBroadcast(ctx, id)
+	if err != nil {
+		return errors.New("could not revalidate the recipient")
+	}
+	if !ok {
+		return errors.New("the run is stopped or the chat is no longer eligible")
+	}
+	return nil
 }
 
 func firstNonEmpty(a, b string) string {

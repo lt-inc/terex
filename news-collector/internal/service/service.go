@@ -13,6 +13,7 @@ import (
 
 	"terex/news-collector/internal/domain"
 	"terex/news-collector/internal/metrics"
+	"terex/news-collector/internal/repository/discovery"
 	"terex/news-collector/internal/repository/extract"
 	"terex/news-collector/internal/repository/feed"
 	"terex/news-collector/internal/repository/images"
@@ -71,6 +72,7 @@ type Service struct {
 	site             SiteConfig
 	defaultBot       string  // TELEGRAM_BOT_TOKEN: the shared bot of every channel without its own token
 	bot              UserBot // the user account that posts adverts into chats (nil = broadcast off)
+	chatSearch       discovery.Searcher
 }
 
 func New(cfg Config, store *postgres.Store, feeds *feed.Client, pages *extract.Client, l *llm.Client, tg *telegram.Client, sealer *Sealer, log *slog.Logger) *Service {

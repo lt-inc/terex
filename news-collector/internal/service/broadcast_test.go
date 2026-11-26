@@ -13,10 +13,10 @@ func TestNormalizeChatRef(t *testing.T) {
 		"https://t.me/my_chat":          "@my_chat",
 		"https://t.me/my_chat/123":      "@my_chat",
 		"https://t.me/my_chat?start=1":  "@my_chat",
-		"  @Chat_Name1  ":               "@Chat_Name1",
+		"  @Chat_Name1  ":               "@chat_name1",
 		"t.me/+AbCdEfGhIjKlMn":          "https://t.me/+AbCdEfGhIjKlMn",
 		"https://t.me/+AbCdEfGhIjKlMn":  "https://t.me/+AbCdEfGhIjKlMn",
-		"t.me/joinchat/AbCdEfGhIjKlMn1": "https://t.me/joinchat/AbCdEfGhIjKlMn1",
+		"t.me/joinchat/AbCdEfGhIjKlMn1": "https://t.me/+AbCdEfGhIjKlMn1",
 	}
 	for in, want := range ok {
 		got, err := NormalizeChatRef(in)

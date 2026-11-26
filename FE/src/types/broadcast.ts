@@ -17,7 +17,11 @@ export interface BroadcastChat {
   title: string;
   keywords: string[];
   note: string;
+  rules_url: string;
   enabled: boolean;
+  all_channels: boolean;
+  channel_ids: number[];
+  subscription_moderator_id: number;
   cooldown_hours: number;
   joined_at: string | null;
   last_error: string;
@@ -34,6 +38,7 @@ export type BroadcastSendStatus = "queued" | "sending" | "sent" | "failed" | "sk
 
 export interface BroadcastRunAd {
   id: number;
+  channel_id: number;
   title: string;
   channel_title: string;
   sends: number;
@@ -42,6 +47,7 @@ export interface BroadcastRunAd {
 
 export interface BroadcastRun {
   id: number;
+  channel_id: number | null;
   name: string;
   status: BroadcastRunStatus;
   delay_min: number;
@@ -74,6 +80,12 @@ export interface BroadcastSend {
   error: string;
   invite_link: string;
   message_id: number | null;
+  first_message_id: number | null;
+  subscription_channel_id: number | null;
+  subscription_state: string;
+  subscription_note: string;
+  subscription_retried: boolean;
+  uncertain: boolean;
   survived: boolean | null;
   checks: number;
   checked_at: string | null;
@@ -88,6 +100,7 @@ export interface BroadcastRunDetail extends BroadcastRun {
 
 export interface BroadcastRunInput {
   name: string;
+  channel_id: number;
   ad_ids: number[];
   chat_ids: number[];
   delay_min: number;
@@ -99,4 +112,36 @@ export interface BroadcastImportResult {
   created: number;
   skipped: number;
   errors: string[];
+}
+
+export interface ChatSearchProfile {
+  channel_id: number;
+  provider: string;
+  phrases: string[];
+  language: string;
+  enabled: boolean;
+  interval_days: number;
+  next_at: string | null;
+  latest: {
+    id: number;
+    status: "queued" | "running" | "done" | "failed";
+    requested_at: string;
+    finished_at: string | null;
+    requests: number;
+    added: number;
+    error: string;
+  } | null;
+}
+
+export interface ChatFinding {
+  id: number;
+  ref: string;
+  title: string;
+  source: string;
+  source_url: string;
+  phrases: string[];
+  found_at: string;
+  chat_id: number | null;
+  chat_channel_ids: number[];
+  chat_is_common: boolean;
 }

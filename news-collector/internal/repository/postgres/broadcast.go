@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -64,12 +65,13 @@ const chatCols = `c.id, c.ref, c.title, c.keywords, c.note, c.enabled, c.cooldow
  (SELECT count(*) FROM news_collector.broadcast_sends s WHERE s.chat_id=c.id AND s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends s ON s.id=j.send_id WHERE s.chat_id=c.id),
  (SELECT max(sent_at) FROM news_collector.broadcast_sends s WHERE s.chat_id=c.id AND s.status='sent'),
- c.created_at`
+ c.created_at,c.all_channels,c.subscription_moderator_id,c.rules_url,ARRAY(
+ SELECT m.channel_id FROM news_collector.broadcast_chat_channels m WHERE m.chat_id=c.id ORDER BY m.channel_id)`
 
 func scanChat(r pgx.Row) (domain.BroadcastChat, error) {
 	var c domain.BroadcastChat
 	err := r.Scan(&c.ID, &c.Ref, &c.Title, &c.Keywords, &c.Note, &c.Enabled, &c.CooldownHours, &c.JoinedAt, &c.LastError,
-		&c.Sent, &c.Survived, &c.Deleted, &c.Joins, &c.LastSentAt, &c.CreatedAt)
+		&c.Sent, &c.Survived, &c.Deleted, &c.Joins, &c.LastSentAt, &c.CreatedAt, &c.AllChannels, &c.ModeratorID, &c.RulesURL, &c.ChannelIDs)
 	if c.Keywords == nil {
 		c.Keywords = []string{}
 	}
@@ -102,43 +104,81 @@ func (s *Store) SaveBroadcastChat(ctx context.Context, c domain.BroadcastChat) (
 	if c.Keywords == nil {
 		c.Keywords = []string{} // a nil slice would be stored as NULL
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return c, err
+	}
+	defer tx.Rollback(ctx)
 	if c.ID == 0 {
-		err := s.pool.QueryRow(ctx, `INSERT INTO news_collector.broadcast_chats(ref,title,keywords,note,enabled,cooldown_hours)
- VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, c.Ref, c.Title, c.Keywords, c.Note, c.Enabled, c.CooldownHours).Scan(&c.ID)
+		if err = lockChatRef(ctx, tx, c.Ref); err != nil {
+			return c, err
+		}
+		if _, err = chatIDByRef(ctx, tx, c.Ref, nil); !errors.Is(err, pgx.ErrNoRows) {
+			if err == nil {
+				err = domain.ErrConflict
+			}
+			return c, err
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_chats(ref,title,keywords,note,enabled,cooldown_hours,all_channels,subscription_moderator_id,rules_url)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, c.Ref, c.Title, c.Keywords, c.Note, c.Enabled, c.CooldownHours, c.AllChannels, c.ModeratorID, c.RulesURL).Scan(&c.ID)
 		if err != nil {
 			return c, mapErr(err)
 		}
-		return s.BroadcastChat(ctx, c.ID)
+	} else {
+		// A chat is a stable destination. A different reference must be added as a new chat.
+		tag, err := tx.Exec(ctx, `UPDATE news_collector.broadcast_chats SET
+ title=$3,keywords=$4,note=$5,enabled=$6,cooldown_hours=$7,all_channels=$8,subscription_moderator_id=$9,rules_url=$10
+ WHERE id=$1 AND ref=$2`, c.ID, c.Ref, c.Title, c.Keywords, c.Note, c.Enabled, c.CooldownHours, c.AllChannels, c.ModeratorID, c.RulesURL)
+		if err != nil {
+			return c, mapErr(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return c, fmt.Errorf("%w: the chat reference cannot be changed", domain.ErrConflict)
+		}
 	}
-	// A new reference means another chat: it has to be joined again.
-	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_chats SET
- joined_at = CASE WHEN ref=$2 THEN joined_at ELSE NULL END, ref=$2, title=$3, keywords=$4, note=$5, enabled=$6, cooldown_hours=$7
- WHERE id=$1`, c.ID, c.Ref, c.Title, c.Keywords, c.Note, c.Enabled, c.CooldownHours)
-	if err != nil {
-		return c, mapErr(err)
+	if _, err = tx.Exec(ctx, `DELETE FROM news_collector.broadcast_chat_channels WHERE chat_id=$1`, c.ID); err != nil {
+		return c, err
 	}
-	if tag.RowsAffected() == 0 {
-		return c, domain.ErrNotFound
+	if err = addChatChannels(ctx, tx, c.ID, c.ChannelIDs); err != nil {
+		return c, err
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return c, err
 	}
 	return s.BroadcastChat(ctx, c.ID)
 }
 
 func (s *Store) DeleteBroadcastChat(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM news_collector.broadcast_chats WHERE id=$1`, id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM news_collector.broadcast_chats c WHERE id=$1
+ AND NOT EXISTS (SELECT FROM news_collector.broadcast_sends x WHERE x.chat_id=c.id)`, id)
 	if err != nil {
 		return mapErr(err)
 	}
 	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err = s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM news_collector.broadcast_chats WHERE id=$1)`, id).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("%w: chat has broadcast history; disable it instead", domain.ErrConflict)
+		}
 		return domain.ErrNotFound
 	}
 	return nil
 }
 
-// MarkChatJoined remembers the title Telegram reports and clears the last error.
-func (s *Store) MarkChatJoined(ctx context.Context, id int64, title string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_chats SET joined_at=COALESCE(joined_at,now()),
- title=CASE WHEN $2<>'' THEN $2 ELSE title END, last_error='' WHERE id=$1`, id, title)
-	return err
+// MarkChatJoined records the authenticated Telegram destination when it is a supergroup.
+func (s *Store) MarkChatJoined(ctx context.Context, id int64, title string, groupID int64) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_chats SET joined_at=COALESCE(joined_at,now()),
+ title=CASE WHEN $2<>'' THEN $2 ELSE title END, last_error='',telegram_id=COALESCE(telegram_id,NULLIF($3::bigint,0))
+ WHERE id=$1 AND (telegram_id IS NULL OR telegram_id=$3)`, id, title, groupID)
+	if err != nil {
+		return mapErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrConflict
+	}
+	return nil
 }
 
 func (s *Store) SetChatError(ctx context.Context, id int64, msg string) error {
@@ -169,14 +209,22 @@ func (s *Store) CreateBroadcastRun(ctx context.Context, r domain.BroadcastRun, p
 	defer tx.Rollback(ctx)
 	status := r.Status
 	var id int64
-	err = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_runs(name,status,delay_min,delay_max,started_at)
- VALUES($1,$2,$3,$4, CASE WHEN $2='running' THEN now() END) RETURNING id`, r.Name, status, r.DelayMin, r.DelayMax).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_runs(name,status,delay_min,delay_max,started_at,channel_id)
+ VALUES($1,$2,$3,$4, CASE WHEN $2='running' THEN now() END,$5) RETURNING id`, r.Name, status, r.DelayMin, r.DelayMax, r.ChannelID).Scan(&id)
 	if err != nil {
 		return 0, mapErr(err)
 	}
 	for _, p := range plan {
-		if _, err = tx.Exec(ctx, `INSERT INTO news_collector.broadcast_sends(run_id,chat_id,ad_post_id) VALUES($1,$2,$3)`, id, p.ChatID, p.AdPostID); err != nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO news_collector.broadcast_sends(run_id,chat_id,ad_post_id)
+ SELECT $1,c.id,a.id FROM news_collector.broadcast_chats c CROSS JOIN news_collector.ad_posts a
+ WHERE c.id=$2 AND a.id=$3 AND c.enabled AND a.status<>'revoked' AND a.channel_id=$4
+ AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels WHERE chat_id=c.id AND channel_id=$4))`,
+			id, p.ChatID, p.AdPostID, r.ChannelID)
+		if err != nil {
 			return 0, mapErr(err)
+		}
+		if tag.RowsAffected() != 1 {
+			return 0, fmt.Errorf("%w: a recipient or ad is no longer eligible", domain.ErrConflict)
 		}
 	}
 	return id, tx.Commit(ctx)
@@ -187,13 +235,13 @@ const runCols = `r.id, r.name, r.status, r.delay_min, r.delay_max, r.next_at, r.
  count(s.id) FILTER (WHERE s.status='failed'), count(s.id) FILTER (WHERE s.status='skipped'),
  count(s.id) FILTER (WHERE s.survived IS TRUE), count(s.id) FILTER (WHERE s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id),
- (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id AND j.left_at IS NULL)`
+ (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id AND j.left_at IS NULL),r.channel_id`
 const runFrom = ` FROM news_collector.broadcast_runs r LEFT JOIN news_collector.broadcast_sends s ON s.run_id=r.id`
 
 func scanRun(r pgx.Row) (domain.BroadcastRun, error) {
 	var x domain.BroadcastRun
 	err := r.Scan(&x.ID, &x.Name, &x.Status, &x.DelayMin, &x.DelayMax, &x.NextAt, &x.StartedAt, &x.FinishedAt, &x.CreatedAt,
-		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.Survived, &x.Deleted, &x.Joins, &x.Active)
+		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.Survived, &x.Deleted, &x.Joins, &x.Active, &x.ChannelID)
 	x.Ads = []domain.RunAd{}
 	return x, err
 }
@@ -234,7 +282,7 @@ func (s *Store) BroadcastRun(ctx context.Context, id int64) (domain.BroadcastRun
 }
 
 func (s *Store) runAds(ctx context.Context, runID int64) ([]domain.RunAd, error) {
-	rows, err := s.pool.Query(ctx, `SELECT p.id, p.title, c.title, count(s.id),
+	rows, err := s.pool.Query(ctx, `SELECT p.id, p.channel_id, p.title, c.title, count(s.id),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=$1 AND x.ad_post_id=p.id)
  FROM news_collector.broadcast_sends s JOIN news_collector.ad_posts p ON p.id=s.ad_post_id
  JOIN news_collector.channels c ON c.id=p.channel_id WHERE s.run_id=$1 GROUP BY p.id, c.title ORDER BY p.id`, runID)
@@ -245,7 +293,7 @@ func (s *Store) runAds(ctx context.Context, runID int64) ([]domain.RunAd, error)
 	out := []domain.RunAd{}
 	for rows.Next() {
 		var a domain.RunAd
-		if err := rows.Scan(&a.ID, &a.Title, &a.ChannelTitle, &a.Sends, &a.Joins); err != nil {
+		if err := rows.Scan(&a.ID, &a.ChannelID, &a.Title, &a.ChannelTitle, &a.Sends, &a.Joins); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -275,14 +323,16 @@ func (s *Store) SetBroadcastRunNext(ctx context.Context, id int64, at time.Time)
 
 const sendCols = `s.id, s.run_id, s.chat_id, c.ref, c.title, s.ad_post_id, p.title, s.status, s.error, COALESCE(s.invite_link,''),
  s.message_id, s.survived, s.checks, s.checked_at, s.sent_at,
- (SELECT count(*) FROM news_collector.ad_joins j WHERE j.send_id=s.id), s.created_at`
+ (SELECT count(*) FROM news_collector.ad_joins j WHERE j.send_id=s.id), s.created_at,
+ s.first_message_id,s.subscription_channel_id,s.subscription_state,s.subscription_note,s.subscription_retried,s.uncertain`
 const sendFrom = ` FROM news_collector.broadcast_sends s JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
  JOIN news_collector.ad_posts p ON p.id=s.ad_post_id`
 
 func scanSend(r pgx.Row) (domain.BroadcastSend, error) {
 	var x domain.BroadcastSend
 	err := r.Scan(&x.ID, &x.RunID, &x.ChatID, &x.ChatRef, &x.ChatTitle, &x.AdPostID, &x.AdTitle, &x.Status, &x.Error, &x.InviteLink,
-		&x.MessageID, &x.Survived, &x.Checks, &x.CheckedAt, &x.SentAt, &x.Joins, &x.CreatedAt)
+		&x.MessageID, &x.Survived, &x.Checks, &x.CheckedAt, &x.SentAt, &x.Joins, &x.CreatedAt,
+		&x.FirstMessageID, &x.SubscriptionChannelID, &x.SubscriptionState, &x.SubscriptionNote, &x.SubscriptionRetried, &x.Uncertain)
 	return x, err
 }
 
@@ -337,7 +387,7 @@ func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time) (domain.B
 // RecoverBroadcastSends turns sends interrupted by a restart into failures: the message may or may not
 // have gone out, and sending it again could post it twice.
 func (s *Store) RecoverBroadcastSends(ctx context.Context) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='failed', error='interrupted by a restart, check the chat before retrying' WHERE status='sending'`)
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='failed', uncertain=true, error='interrupted by a restart, check the chat before retrying' WHERE status='sending'`)
 	return tag.RowsAffected(), err
 }
 
@@ -364,7 +414,9 @@ func (s *Store) RequeueSend(ctx context.Context, id int64, msg string) error {
 
 // RetryBroadcastSends puts the failed sends of a run back in the queue.
 func (s *Store) RetryBroadcastSends(ctx context.Context, runID int64) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='queued', error='' WHERE run_id=$1 AND status='failed' AND message_id IS NULL`, runID)
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='queued', error=''
+ WHERE run_id=$1 AND status='failed' AND message_id IS NULL AND first_message_id IS NULL
+ AND NOT uncertain AND NOT subscription_retried AND subscription_channel_id IS NULL`, runID)
 	return tag.RowsAffected(), err
 }
 

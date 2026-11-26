@@ -4,17 +4,27 @@ import NewsNav from "@/components/news/NewsNav";
 import AdsNav from "@/components/news/AdsNav";
 import ConfirmAction from "@/components/ui/ConfirmAction";
 import { relativeTime } from "@/lib/news-flow";
-import { deleteBroadcastChat, fetchBroadcastChats, importBroadcastChats, keywordsFromText, updateBroadcastChat } from "@/lib/news-broadcast";
+import { bulkBroadcastChats, chatLink, chatMatches, deleteBroadcastChat, fetchBroadcastChats, importBroadcastChats, keywordsFromText, toggleID, updateBroadcastChat } from "@/lib/news-broadcast";
+import { fetchNewsChannels } from "@/lib/news";
 import type { BroadcastChat } from "@/types/broadcast";
+import type { NewsChannel } from "@/types/news";
 
 const input = "w-full rounded-lg border border-slate-600 bg-slate-700 px-3 py-2 text-sm";
 const button = "rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600 disabled:opacity-40";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-type Draft = { id: number; ref: string; keywords: string; note: string; cooldown_hours: number; enabled: boolean };
+type Draft = Pick<BroadcastChat, "id" | "ref" | "note" | "rules_url" | "cooldown_hours" | "enabled" | "all_channels" | "channel_ids"> & { keywords: string; subscribe: boolean; moderator: string };
 
 export default function BroadcastChatsPage() {
   const [chats, setChats] = useState<BroadcastChat[]>([]);
+  const [channels, setChannels] = useState<NewsChannel[]>([]);
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState("");
+  const [enabledFilter, setEnabledFilter] = useState("");
+  const [page, setPage] = useState(0);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [bulkChannel, setBulkChannel] = useState(0);
+  const [importScope, setImportScope] = useState("");
   const [text, setText] = useState("");
   const [kw, setKw] = useState("");
   const [cooldown, setCooldown] = useState(24);
@@ -26,7 +36,9 @@ export default function BroadcastChatsPage() {
 
   const load = useCallback(async () => {
     try {
-      setChats((await fetchBroadcastChats()) ?? []);
+      const [rows, managed] = await Promise.all([fetchBroadcastChats(), fetchNewsChannels()]);
+      setChats(rows ?? []);
+      setChannels(managed ?? []);
       setError("");
     } catch (e) {
       setError(msg(e));
@@ -54,6 +66,20 @@ export default function BroadcastChatsPage() {
   const enabled = chats.filter((c) => c.enabled).length;
   const lost = chats.reduce((n, c) => n + c.deleted, 0);
   const sent = chats.reduce((n, c) => n + c.sent, 0);
+  const filtered = chats.filter((c) => chatMatches(c, query) &&
+    (!enabledFilter || c.enabled === (enabledFilter === "enabled")) &&
+    (!scope || (scope === "common" ? c.all_channels : scope === "unassigned"
+      ? !c.all_channels && !c.channel_ids?.length : c.channel_ids?.includes(Number(scope)))));
+  const lastPage = Math.max(0, Math.ceil(filtered.length / 50) - 1);
+  const shownPage = Math.min(page, lastPage);
+  const visible = filtered.slice(shownPage * 50, (shownPage + 1) * 50);
+  function bulk(patch: Parameters<typeof bulkBroadcastChats>[1]) {
+    void run(async () => {
+      const r = await bulkBroadcastChats(selected, patch);
+      setSelected([]);
+      return `Чатов обновлено: ${r.updated}`;
+    });
+  }
 
   return (
     <div className="flex flex-col gap-5 p-4 sm:p-6">
@@ -63,8 +89,8 @@ export default function BroadcastChatsPage() {
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-400">{notice}</p>}
 
-      <section className="flex max-w-3xl flex-col gap-3 rounded-xl border border-slate-700 bg-slate-800/60 p-4">
-        <h2 className="font-medium">Добавить списком</h2>
+      <details className="max-w-3xl space-y-3 rounded-xl border border-slate-700 bg-slate-800/60 p-4">
+        <summary className="cursor-pointer font-medium">Добавить проверенные чаты списком</summary>
         <label htmlFor="bc-text" className="text-sm text-slate-300">
           По чату в строке: <code>@chat</code>, <code>t.me/chat</code> или приглашение <code>t.me/+…</code>. После <code>|</code> можно дать ключевые слова только для этого чата.
         </label>
@@ -79,6 +105,12 @@ export default function BroadcastChatsPage() {
             <input id="bc-cd" type="number" min={0} max={8760} className={input} value={cooldown} onChange={(e) => setCooldown(Math.max(0, Number(e.target.value) || 0))} />
           </div>
         </div>
+        <label className="block text-sm">Куда добавить
+          <select className={input} value={importScope} onChange={(e) => setImportScope(e.target.value)}>
+            <option value="">Без привязки</option><option value="common">Общие для всех каналов</option>
+            {channels.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          </select>
+        </label>
         <div>
           <button
             type="button"
@@ -86,7 +118,9 @@ export default function BroadcastChatsPage() {
             disabled={busy || !text.trim()}
             onClick={() =>
               void run(async () => {
-                const r = await importBroadcastChats(text, keywordsFromText(kw), cooldown);
+                const r = await importBroadcastChats(text, keywordsFromText(kw), cooldown, {
+                  all_channels: importScope === "common", channel_ids: Number(importScope) > 0 ? [Number(importScope)] : [],
+                });
                 setText(r.errors.join("\n"));
                 const bad = r.errors.length ? ` Не разобрано строк: ${r.errors.length} (остались в поле).` : "";
                 return `Добавлено: ${r.created}, уже были: ${r.skipped}.${bad}`;
@@ -99,18 +133,47 @@ export default function BroadcastChatsPage() {
         <p className="text-xs text-slate-500">
           Ключевые слова — то, что требует модерация чата. Если в рекламе такого слова нет, оно дописывается последней строкой, чтобы сообщение не удалили сразу.
         </p>
-      </section>
+      </details>
 
       <p className="text-sm text-slate-400">
         Чатов: <b className="text-white">{chats.length}</b>, включено: <b className="text-white">{enabled}</b>. Отправлено: <b className="text-white">{sent}</b>, из них удалено модерацией:{" "}
         <b className="text-white">{lost}</b>.
       </p>
 
+      <div className="grid gap-3 sm:grid-cols-3">
+        <input className={input} aria-label="Поиск чатов" placeholder="Название или @имя" value={query} onChange={(e) => { setQuery(e.target.value); setPage(0); setSelected([]); }} />
+        <select className={input} aria-label="Область чата" value={scope} onChange={(e) => { setScope(e.target.value); setPage(0); setSelected([]); }}>
+          <option value="">Все области</option><option value="common">Общие</option><option value="unassigned">Без привязки</option>
+          {channels.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+        </select>
+        <select className={input} aria-label="Включение рассылки" value={enabledFilter} onChange={(e) => { setEnabledFilter(e.target.value); setPage(0); setSelected([]); }}>
+          <option value="">Любой статус</option><option value="enabled">Включены</option><option value="disabled">Выключены</option>
+        </select>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <button className={button} disabled={!filtered.length} onClick={() => setSelected(filtered.map((c) => c.id))}>Выбрать все по фильтру ({filtered.length})</button>
+        <button className={button} disabled={!selected.length} onClick={() => setSelected([])}>Снять выбор</button>
+        <span>Выбрано: {selected.length}</span>
+        {selected.length > 0 && <>
+          <button className={button} disabled={busy} onClick={() => bulk({ enabled: true })}>Включить</button>
+          <button className={button} disabled={busy} onClick={() => bulk({ enabled: false })}>Выключить</button>
+          <button className={button} disabled={busy} onClick={() => bulk({ all_channels: true })}>Сделать общими</button>
+          <button className={button} disabled={busy} onClick={() => bulk({ all_channels: false })}>Убрать общий статус</button>
+          <select className="rounded bg-slate-700 px-2 py-2" aria-label="Канал для массового назначения" value={bulkChannel} onChange={(e) => setBulkChannel(Number(e.target.value))}>
+            <option value={0}>Выбери канал</option>{channels.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          </select>
+          <button className={button} disabled={busy || !bulkChannel} onClick={() => bulk({ add_channel_ids: [bulkChannel] })}>Привязать</button>
+          <button className={button} disabled={busy || !bulkChannel} onClick={() => bulk({ remove_channel_ids: [bulkChannel] })}>Снять привязку</button>
+        </>}
+      </div>
+
       <div className="overflow-x-auto rounded-xl border border-slate-700">
         <table className="w-full min-w-[900px] text-left text-sm">
           <thead className="bg-slate-800 text-xs text-slate-400">
             <tr>
+              <th className="w-8 p-3"><span className="sr-only">Выбор</span></th>
               <th className="p-3">Чат</th>
+              <th className="p-3">Каналы</th>
               <th className="p-3">Ключевые слова</th>
               <th className="p-3 text-right">Пауза, ч</th>
               <th className="p-3 text-right">Отправлено</th>
@@ -121,19 +184,21 @@ export default function BroadcastChatsPage() {
             </tr>
           </thead>
           <tbody>
-            {chats.length === 0 && (
+            {visible.length === 0 && (
               <tr>
-                <td colSpan={8} className="p-4 text-slate-400">Чатов нет.</td>
+                <td colSpan={10} className="p-4 text-slate-400">Чатов по выбранным фильтрам нет.</td>
               </tr>
             )}
-            {chats.map((c) => (
+            {visible.map((c) => (
               <tr key={c.id} className={`border-t border-slate-700 align-top ${c.enabled ? "" : "opacity-60"}`}>
+                <td className="p-3"><input type="checkbox" aria-label={`Выбрать ${c.title || c.ref}`} checked={selected.includes(c.id)} onChange={() => setSelected(toggleID(selected, c.id))} /></td>
                 <td className="p-3">
-                  <div className="font-medium">{c.title || c.ref}</div>
+                  <a className="font-medium text-sky-300 hover:underline" href={chatLink(c.ref)} target="_blank" rel="noreferrer">{c.title || c.ref}</a>
                   <div className="break-all text-xs text-slate-500">{c.title ? c.ref : c.joined_at ? "" : "ещё не вступали"}</div>
                   {c.note && <div className="mt-1 text-xs text-slate-400">{c.note}</div>}
                   {c.last_error && <div className="mt-1 text-xs text-amber-300">{c.last_error}</div>}
                 </td>
+                <td className="p-3 text-xs text-slate-300">{c.all_channels ? "Общий" : c.channel_ids?.map((id) => channels.find((ch) => ch.id === id)?.title ?? id).join(", ") || "Без привязки"}</td>
                 <td className="p-3">
                   <div className="flex flex-wrap gap-1">
                     {c.keywords.length === 0 && <span className="text-slate-500">—</span>}
@@ -148,7 +213,7 @@ export default function BroadcastChatsPage() {
                 <td className="p-3 text-right font-semibold">{c.joins}</td>
                 <td className="p-3 whitespace-nowrap text-slate-400">{c.last_sent_at ? relativeTime(c.last_sent_at) : "—"}</td>
                 <td className="p-3 whitespace-nowrap text-right">
-                  <button type="button" className={`${button} mr-1 !px-2 !py-1 text-xs`} disabled={busy} onClick={() => setDraft({ id: c.id, ref: c.ref, keywords: c.keywords.join(", "), note: c.note, cooldown_hours: c.cooldown_hours, enabled: c.enabled })}>
+                  <button type="button" className={`${button} mr-1 !px-2 !py-1 text-xs`} disabled={busy} onClick={() => setDraft({ ...c, channel_ids: c.channel_ids ?? [], keywords: c.keywords.join(", "), subscribe: Boolean(c.subscription_moderator_id), moderator: c.subscription_moderator_id ? String(c.subscription_moderator_id) : "" })}>
                     Изменить
                   </button>
                   <button type="button" className={`${button} !px-2 !py-1 text-xs`} disabled={busy} onClick={() => setRemove(c)}>Удалить</button>
@@ -158,6 +223,11 @@ export default function BroadcastChatsPage() {
           </tbody>
         </table>
       </div>
+      {lastPage > 0 && <div className="flex items-center gap-2 text-sm">
+        <button className={button} disabled={!shownPage} onClick={() => setPage(shownPage - 1)}>Назад</button>
+        <span>{shownPage + 1} / {lastPage + 1}</span>
+        <button className={button} disabled={shownPage >= lastPage} onClick={() => setPage(shownPage + 1)}>Дальше</button>
+      </div>}
 
       {draft && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={(e) => e.target === e.currentTarget && setDraft(null)}>
@@ -165,12 +235,17 @@ export default function BroadcastChatsPage() {
             role="dialog"
             aria-modal="true"
             aria-label="Чат"
-            className="flex w-full max-w-lg flex-col gap-3 rounded-xl border border-slate-600 bg-slate-800 p-5"
+            className="flex max-h-[90vh] w-full max-w-lg flex-col gap-3 overflow-y-auto rounded-xl border border-slate-600 bg-slate-800 p-5"
             onSubmit={(e) => {
               e.preventDefault();
               const d = draft;
+              const moderator = d.subscribe ? Number(d.moderator) : 0;
+              if (d.subscribe && (!Number.isSafeInteger(moderator) || moderator <= 0)) {
+                setError("Укажите действительный числовой ID бота-модератора.");
+                return;
+              }
               void run(async () => {
-                await updateBroadcastChat(d.id, { ref: d.ref, keywords: keywordsFromText(d.keywords), note: d.note, cooldown_hours: d.cooldown_hours, enabled: d.enabled });
+                await updateBroadcastChat(d.id, { keywords: keywordsFromText(d.keywords), note: d.note, rules_url: d.rules_url, cooldown_hours: d.cooldown_hours, enabled: d.enabled, all_channels: d.all_channels, channel_ids: d.channel_ids, subscription_moderator_id: moderator });
                 setDraft(null);
                 return "Чат сохранён.";
               });
@@ -179,8 +254,27 @@ export default function BroadcastChatsPage() {
             <h2 className="font-medium">Чат</h2>
             <label className="text-sm">
               <span className="mb-1 block text-slate-300">Ссылка или @имя</span>
-              <input className={input} value={draft.ref} onChange={(e) => setDraft({ ...draft, ref: e.target.value })} />
+              <input className={input} value={draft.ref} readOnly />
             </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={draft.all_channels} onChange={(e) => setDraft({ ...draft, all_channels: e.target.checked })} />
+              Общий для всех каналов
+            </label>
+            {!draft.all_channels && <fieldset className="flex flex-col gap-1 text-sm">
+              <legend>Рекламируемые каналы</legend>
+              {channels.map((c) => <label key={c.id} className="flex items-center gap-2">
+                <input type="checkbox" checked={draft.channel_ids.includes(c.id)} onChange={() => setDraft({ ...draft, channel_ids: toggleID(draft.channel_ids, c.id) })} /> {c.title}
+              </label>)}
+            </fieldset>}
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={draft.subscribe} onChange={(e) => setDraft({ ...draft, subscribe: e.target.checked })} />
+              Выполнять обязательную подписку
+            </label>
+            {draft.subscribe && <label className="text-sm">
+              <span className="mb-1 block text-slate-300">Числовой ID бота-модератора</span>
+              <input className={input} inputMode="numeric" pattern="[1-9][0-9]*" required value={draft.moderator} onChange={(e) => setDraft({ ...draft, moderator: e.target.value })} />
+              <span className="text-xs text-slate-400">Укажите проверенного бота с правами администратора в этом чате.</span>
+            </label>}
             <label className="text-sm">
               <span className="mb-1 block text-slate-300">Ключевые слова (через запятую)</span>
               <input className={input} value={draft.keywords} onChange={(e) => setDraft({ ...draft, keywords: e.target.value })} placeholder="#реклама, продам" />
@@ -193,6 +287,10 @@ export default function BroadcastChatsPage() {
             <label className="text-sm">
               <span className="mb-1 block text-slate-300">Заметка (правила чата и т.п.)</span>
               <textarea className={`${input} h-20`} value={draft.note} onChange={(e) => setDraft({ ...draft, note: e.target.value })} />
+            </label>
+            <label className="text-sm">
+              <span className="mb-1 block text-slate-300">Ссылка на правила</span>
+              <input className={input} type="url" value={draft.rules_url} onChange={(e) => setDraft({ ...draft, rules_url: e.target.value })} />
             </label>
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />
@@ -208,7 +306,7 @@ export default function BroadcastChatsPage() {
       {remove && (
         <ConfirmAction
           title="Удалить чат?"
-          message={`Чат ${remove.title || remove.ref} исчезнет из списка вместе с историей отправок в него. Вступления по уже размещённым ссылкам останутся в статистике постов.`}
+          message={`Чат ${remove.title || remove.ref} исчезнет из каталога, если у него нет истории проходов. Чат с историей можно выключить.`}
           confirmLabel="Удалить"
           onCancel={() => setRemove(null)}
           onConfirm={() => {

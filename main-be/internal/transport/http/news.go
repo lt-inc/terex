@@ -19,6 +19,8 @@ type NewsProxy struct {
 
 var newsPath = regexp.MustCompile(`^(status|llm(/settings|/usage)?|articles|sources(/test|/\d{1,18}(/fetch)?)?|channels(/\d{1,18}(/(verify|test))?)?|flows(/\d{1,18}(/(generate|generate-site|stories))?)?|posts(/\d{1,18}(/(approve|reject|hold|preview|images))?)?|site/articles(/\d{1,18}(/(publish|reject))?)?|ads(/(templates(/\d{1,18})?|images(/\d{1,18})?|channels/\d{1,18}/news|recipients|preview|teasers|\d{1,18}(/(send|archive|restore|revoke))?))?|broadcast/(userbot(/(login|code|password|logout))?|chats(/import|/\d{1,18})?|runs(/\d{1,18}(/(pause|resume|cancel|retry))?)?))$`)
 
+var newsDiscoveryPath = regexp.MustCompile(`^broadcast/(chats/bulk|search/\d{1,18}(/(run|findings|review|import))?)$`)
+
 // Advert pictures are uploaded as base64 JSON (up to 5 MB of image) and served back as images.
 var (
 	newsImageUpload = "ads/images"
@@ -37,7 +39,7 @@ func (p *NewsProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	suffix := strings.TrimPrefix(r.URL.Path, "/api/news/")
-	if !newsPath.MatchString(suffix) {
+	if !newsPath.MatchString(suffix) && !newsDiscoveryPath.MatchString(suffix) {
 		http.NotFound(w, r)
 		return
 	}
