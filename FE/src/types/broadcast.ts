@@ -137,6 +137,7 @@ export interface ChatFinding {
   id: number;
   ref: string;
   title: string;
+  member_count: number | null;
   source: string;
   source_url: string;
   phrases: string[];

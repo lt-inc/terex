@@ -53,7 +53,7 @@ func TestBroadcastDiscovery(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.broadcast_chats WHERE ref=ANY($1::text[])`, []string{ref, ref + "_group"})
 		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.channels WHERE id=ANY($1::bigint[])`, []int64{first, second})
-		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.chat_search_targets WHERE ref=ANY($1::text[])`, []string{ref, ref + "_group"})
+		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.chat_search_targets WHERE ref=ANY($1::text[])`, []string{ref, ref + "_group", ref + "_smaller"})
 		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.chat_search_budget WHERE provider=$1`, ref)
 	})
 	now := time.Now().UTC()
@@ -81,20 +81,31 @@ func TestBroadcastDiscovery(t *testing.T) {
 	if !until.After(now) {
 		t.Fatal("the budget must hold the remaining requests")
 	}
+	large, small := int64(850), int64(100)
+	smaller := Finding{Ref: ref + "_smaller", ChannelID: first, Source: ref, Phrases: []string{"нейросети"}, FoundAt: now, MemberCount: &small}
 	findings := []Finding{
 		{Ref: ref, ChannelID: first, Source: "manual", Phrases: []string{}, FoundAt: now},
-		{Ref: ref + "_group", ChannelID: first, Source: ref, Phrases: []string{"нейросети"}, FoundAt: now},
+		{Ref: ref + "_group", ChannelID: first, Source: ref, Phrases: []string{"нейросети"}, FoundAt: now.Add(-time.Minute), MemberCount: &large},
+		smaller,
 	}
 	must(s.FinishSearch(ctx, job.ID, 1, "", findings))
+	tail, err := s.Findings(ctx, first, 1)
+	must(err)
+	if len(tail) != 2 || tail[0].Ref != smaller.Ref || tail[0].MemberCount == nil || *tail[0].MemberCount != 100 || tail[1].MemberCount != nil {
+		t.Fatal("apply audience sorting before offset; unknown count must come last")
+	}
+	small = 1200
+	added, err := s.ImportFindings(ctx, []Finding{smaller})
+	must(err)
 	rows, err := s.Findings(ctx, first, 0)
 	must(err)
-	if len(rows) != 2 {
-		t.Fatalf("expected two findings, got %d", len(rows))
+	if added != 0 || len(rows) != 3 || rows[0].Ref != smaller.Ref || rows[0].MemberCount == nil || *rows[0].MemberCount != 1200 {
+		t.Fatal("a repeated discovery must refresh the count and reorder the existing result")
 	}
 	for _, f := range rows {
-		must(s.ReviewFindings(ctx, first, FindingReview{IDs: []int64{f.ID}, Approve: f.Ref != ref, ChannelIDs: []int64{first, second}}))
+		must(s.ReviewFindings(ctx, first, FindingReview{IDs: []int64{f.ID}, Approve: f.Ref == ref+"_group", ChannelIDs: []int64{first, second}}))
 	}
-	added, err := s.ImportFindings(ctx, findings)
+	added, err = s.ImportFindings(ctx, findings)
 	must(err)
 	if added != 0 {
 		t.Fatal("repeated sightings must preserve review decisions")
