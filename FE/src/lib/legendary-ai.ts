@@ -29,9 +29,9 @@ export function margin(upstreamUSD: number, chargedMilli: number, creditsPerUSD:
   return { costCredits, chargedCredits, marginCredits, marginPct: chargedCredits > 0 ? (marginCredits / chargedCredits) * 100 : null };
 }
 
-export function byModel(rows: LAISpendRow[]) {
+export function byModel(rows: LAISpendRow[] | null) {
   const map = new Map<string, LAISpendRow>();
-  for (const r of rows) {
+  for (const r of rows ?? []) {
     const t = map.get(r.model) ?? { day: "", model: r.model, requests: 0, input_tokens: 0, output_tokens: 0, upstream_usd: 0, charged_milli: 0 };
     t.requests += r.requests; t.input_tokens += r.input_tokens; t.output_tokens += r.output_tokens;
     t.upstream_usd += r.upstream_usd; t.charged_milli += r.charged_milli;
@@ -40,9 +40,9 @@ export function byModel(rows: LAISpendRow[]) {
   return [...map.values()].sort((a, b) => b.upstream_usd - a.upstream_usd);
 }
 
-export function byDay(rows: LAISpendRow[]) {
+export function byDay(rows: LAISpendRow[] | null) {
   const map = new Map<string, LAISpendRow>();
-  for (const r of rows) {
+  for (const r of rows ?? []) {
     const day = r.day.slice(0, 10);
     const t = map.get(day) ?? { day, model: "", requests: 0, input_tokens: 0, output_tokens: 0, upstream_usd: 0, charged_milli: 0 };
     t.requests += r.requests; t.upstream_usd += r.upstream_usd; t.charged_milli += r.charged_milli;
