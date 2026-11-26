@@ -15,6 +15,7 @@ const input = "w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 
 const button = "rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600 disabled:opacity-40";
 const primary = "rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-500 disabled:opacity-40";
 const date = (value: string | null) => value ? new Date(value).toLocaleString("ru-RU") : "—";
+const memberCountFormat = new Intl.NumberFormat("ru-RU");
 const errorMessage = (err: unknown) => err instanceof Error ? err.message : String(err);
 const jobLabels = { queued: "В очереди", running: "Ищем чаты", done: "Завершён", failed: "Нужна проверка" };
 
@@ -169,7 +170,12 @@ function ChannelSearch({ channel, channels }: { channel: number; channels: NewsC
         <div className="divide-y divide-slate-700 rounded-xl border border-slate-700">
           <div className="p-3"><button className={button} onClick={() => setSelected(findings.map((f) => f.id))}>Выбрать все на странице</button></div>
           {findings.map((f) => <div key={f.id} className="grid gap-1 p-3 text-sm">
-            <label className="flex items-center gap-2"><input type="checkbox" checked={selected.includes(f.id)} onChange={() => setSelected(toggleID(selected, f.id))} /> {f.title || f.ref}</label>
+            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+              <label className="flex min-w-0 items-center gap-2"><input type="checkbox" checked={selected.includes(f.id)} onChange={() => setSelected(toggleID(selected, f.id))} /> {f.title || f.ref}</label>
+              <span className="ml-auto text-xs tabular-nums text-slate-300">
+                {f.member_count == null ? "Число участников неизвестно" : `Участники · ${memberCountFormat.format(f.member_count)}`}
+              </span>
+            </div>
             <div className="ml-6 flex flex-wrap items-center gap-3 text-xs text-slate-400">
               <a className="text-sky-300 underline" href={chatLink(f.ref)} target="_blank" rel="noreferrer">Открыть чат</a>
               {f.source_url && <a className="text-sky-300 underline" href={f.source_url} target="_blank" rel="noreferrer">{f.source}</a>}

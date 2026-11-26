@@ -137,8 +137,9 @@ func (s *Service) searchStep(ctx context.Context) {
 				continue
 			}
 			ref, _ := NormalizeChatRef(v.Username)
+			members := v.Members
 			f := postgres.Finding{Ref: ref, Title: shortText(v.Title, 160), ChannelID: j.ChannelID, Source: j.Provider,
-				SourceURL: safeSourceURL(v.URL), FoundAt: s.now(), Phrases: []string{phrase}}
+				SourceURL: safeSourceURL(v.URL), FoundAt: s.now(), Phrases: []string{phrase}, MemberCount: &members}
 			if v.ID > 0 {
 				id := v.ID
 				f.TelegramID = &id

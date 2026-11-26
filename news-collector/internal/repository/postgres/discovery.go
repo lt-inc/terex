@@ -47,6 +47,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS news_chat_search_one_job ON news_collector.cha
  WHERE status IN ('queued','running');
 CREATE TABLE IF NOT EXISTS news_collector.chat_search_targets(
  id bigserial PRIMARY KEY, ref text NOT NULL UNIQUE, telegram_id bigint UNIQUE, title text NOT NULL DEFAULT '');
+ALTER TABLE news_collector.chat_search_targets ADD COLUMN IF NOT EXISTS member_count bigint CHECK (member_count > 0);
 CREATE TABLE IF NOT EXISTS news_collector.chat_search_findings(
  target_id bigint NOT NULL REFERENCES news_collector.chat_search_targets(id) ON DELETE CASCADE,
  channel_id bigint NOT NULL REFERENCES news_collector.channels(id) ON DELETE CASCADE, source text NOT NULL,
@@ -338,6 +339,7 @@ type Finding struct {
 	Ref            string    `json:"ref"`
 	Title          string    `json:"title"`
 	TelegramID     *int64    `json:"telegram_id"`
+	MemberCount    *int64    `json:"member_count"`
 	ChannelID      int64     `json:"channel_id"`
 	Source         string    `json:"source"`
 	SourceURL      string    `json:"source_url"`
@@ -368,6 +370,13 @@ func saveFinding(ctx context.Context, tx pgx.Tx, f Finding) (bool, error) {
 	}
 	if err != nil {
 		return false, err
+	}
+	if f.MemberCount != nil {
+		_, err = tx.Exec(ctx, `UPDATE news_collector.chat_search_targets SET member_count=$2
+ WHERE id=$1 AND member_count IS DISTINCT FROM $2`, id, f.MemberCount)
+		if err != nil {
+			return false, err
+		}
 	}
 	tag, err := tx.Exec(ctx, `INSERT INTO news_collector.chat_search_findings(target_id,channel_id,source,source_url,phrases,found_at)
  VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, id, f.ChannelID, f.Source, f.SourceURL, f.Phrases, f.FoundAt)
@@ -429,12 +438,13 @@ func (s *Store) finishSearch(ctx context.Context, id int64, requests int, proble
 }
 
 func (s *Store) Findings(ctx context.Context, channelID int64, offset int) ([]Finding, error) {
-	rows, err := s.pool.Query(ctx, `SELECT t.id,t.ref,t.title,t.telegram_id,f.channel_id,f.source,f.source_url,f.phrases,f.found_at,f.status,f.rules,f.rules_url,c.id,
+	rows, err := s.pool.Query(ctx, `SELECT t.id,t.ref,t.title,t.telegram_id,t.member_count,f.channel_id,f.source,f.source_url,f.phrases,f.found_at,f.status,f.rules,f.rules_url,c.id,
  ARRAY(SELECT channel_id FROM news_collector.broadcast_chat_channels WHERE chat_id=c.id ORDER BY channel_id),COALESCE(c.all_channels,false)
  FROM news_collector.chat_search_findings f JOIN news_collector.chat_search_targets t ON t.id=f.target_id
  LEFT JOIN LATERAL (SELECT c.id,c.all_channels FROM news_collector.broadcast_chats c WHERE
  (`+catalogRef+`=t.ref) OR c.telegram_id=t.telegram_id ORDER BY (`+catalogRef+`=t.ref) DESC,c.id LIMIT 1) c ON true
- WHERE f.channel_id=$1 AND f.status='pending' ORDER BY f.found_at DESC,t.id DESC LIMIT 51 OFFSET $2`, channelID, offset)
+ WHERE f.channel_id=$1 AND f.status='pending'
+ ORDER BY t.member_count DESC NULLS LAST,f.found_at DESC,t.id DESC LIMIT 51 OFFSET $2`, channelID, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +452,7 @@ func (s *Store) Findings(ctx context.Context, channelID int64, offset int) ([]Fi
 	out := []Finding{}
 	for rows.Next() {
 		var f Finding
-		if err = rows.Scan(&f.ID, &f.Ref, &f.Title, &f.TelegramID, &f.ChannelID, &f.Source, &f.SourceURL, &f.Phrases, &f.FoundAt, &f.Status, &f.Rules, &f.RulesURL, &f.ChatID, &f.ChatChannelIDs, &f.ChatIsCommon); err != nil {
+		if err = rows.Scan(&f.ID, &f.Ref, &f.Title, &f.TelegramID, &f.MemberCount, &f.ChannelID, &f.Source, &f.SourceURL, &f.Phrases, &f.FoundAt, &f.Status, &f.Rules, &f.RulesURL, &f.ChatID, &f.ChatChannelIDs, &f.ChatIsCommon); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
