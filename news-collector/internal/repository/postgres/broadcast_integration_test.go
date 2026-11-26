@@ -2,12 +2,121 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"terex/news-collector/internal/domain"
 )
+
+func TestBroadcastDiscovery(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	s, err := New(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// On a fresh test database this row predates the discovery migration.
+	_, err = s.pool.Exec(ctx, strings.TrimSuffix(migration, discoveryMigration))
+	must(err)
+	ref := "@legacy_" + time.Now().Format("150405.000000")
+	ref = strings.ReplaceAll(ref, ".", "_")
+	var legacy, first, second int64
+	var preMigration bool
+	must(s.pool.QueryRow(ctx, `SELECT NOT EXISTS(SELECT FROM information_schema.columns
+ WHERE table_schema='news_collector' AND table_name='broadcast_chats' AND column_name='all_channels')`).Scan(&preMigration))
+	if preMigration {
+		must(s.pool.QueryRow(ctx, `INSERT INTO news_collector.broadcast_chats(ref,enabled) VALUES($1,false) RETURNING id`, ref).Scan(&legacy))
+	}
+	must(s.Migrate(ctx))
+	if preMigration {
+		chat, err := s.BroadcastChat(ctx, legacy)
+		must(err)
+		if !chat.AllChannels || chat.Enabled {
+			t.Fatalf("legacy scope must become common and retain its disabled flag: %+v", chat)
+		}
+	}
+	must(s.pool.QueryRow(ctx, `INSERT INTO news_collector.channels(title,chat_id) VALUES('Discovery A',$1) RETURNING id`, ref+"_a").Scan(&first))
+	must(s.pool.QueryRow(ctx, `INSERT INTO news_collector.channels(title,chat_id) VALUES('Discovery B',$1) RETURNING id`, ref+"_b").Scan(&second))
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.broadcast_chats WHERE ref=ANY($1::text[])`, []string{ref, ref + "_group"})
+		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.channels WHERE id=ANY($1::bigint[])`, []int64{first, second})
+		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.chat_search_targets WHERE ref=ANY($1::text[])`, []string{ref, ref + "_group"})
+		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.chat_search_budget WHERE provider=$1`, ref)
+	})
+	now := time.Now().UTC()
+	_, err = s.SaveSearchProfile(ctx, SearchProfile{ChannelID: first, Phrases: []string{"нейросети"}, Language: "ru", IntervalDays: 7, Enabled: true})
+	must(err)
+	must(s.QueueSearch(ctx, first, now))
+	must(s.QueueSearch(ctx, first, now))
+	job, _, err := s.ClaimSearch(ctx, ref, now)
+	must(err)
+	if job.ID == 0 || job.ChannelID != first {
+		t.Fatalf("manual job was not claimed: %+v", job)
+	}
+	idle, _, err := s.ClaimSearch(ctx, ref, now)
+	must(err)
+	if idle.ID != 0 {
+		t.Fatal("the same profile cannot run two concurrent jobs")
+	}
+	until, err := s.ReserveSearchRequest(ctx, ref, now, 1)
+	must(err)
+	if !until.IsZero() {
+		t.Fatal("the first request must be reserved")
+	}
+	until, err = s.ReserveSearchRequest(ctx, ref, now, 1)
+	must(err)
+	if !until.After(now) {
+		t.Fatal("the budget must hold the remaining requests")
+	}
+	findings := []Finding{
+		{Ref: ref, ChannelID: first, Source: "manual", Phrases: []string{}, FoundAt: now},
+		{Ref: ref + "_group", ChannelID: first, Source: ref, Phrases: []string{"нейросети"}, FoundAt: now},
+	}
+	must(s.FinishSearch(ctx, job.ID, 1, "", findings))
+	rows, err := s.Findings(ctx, first, 0)
+	must(err)
+	if len(rows) != 2 {
+		t.Fatalf("expected two findings, got %d", len(rows))
+	}
+	for _, f := range rows {
+		must(s.ReviewFindings(ctx, first, FindingReview{IDs: []int64{f.ID}, Approve: f.Ref != ref, ChannelIDs: []int64{first, second}}))
+	}
+	added, err := s.ImportFindings(ctx, findings)
+	must(err)
+	if added != 0 {
+		t.Fatal("repeated sightings must preserve review decisions")
+	}
+	must(s.Migrate(ctx))
+	chats, err := s.BroadcastChats(ctx)
+	must(err)
+	var recipient domain.BroadcastChat
+	for _, c := range chats {
+		if c.Ref == ref+"_group" {
+			recipient = c
+		}
+	}
+	if recipient.AllChannels || !recipient.Eligible(first) || !recipient.Eligible(second) || recipient.Eligible(0) {
+		t.Fatalf("approval must enable just the chosen channels, including after restart: %+v", recipient)
+	}
+	job, _, err = s.ClaimSearch(ctx, ref, now.AddDate(0, 0, 8))
+	must(err)
+	if job.ID == 0 || job.ChannelID != first {
+		t.Fatalf("scheduled job was not claimed: %+v", job)
+	}
+}
 
 // Runs against a real database: TEST_DATABASE_URL=postgres://… go test ./internal/repository/postgres -run Broadcast
 func TestBroadcastLifecycle(t *testing.T) {
@@ -36,9 +145,9 @@ func TestBroadcastLifecycle(t *testing.T) {
 	must(s.pool.QueryRow(ctx, `INSERT INTO news_collector.channels(title,chat_id) VALUES('Our channel','@ours') RETURNING id`).Scan(&chID))
 	must(s.pool.QueryRow(ctx, `INSERT INTO news_collector.ad_posts(channel_id,title,html,invite_link) VALUES($1,'Ad A','<b>hi</b>','https://t.me/+ADVERT') RETURNING id`, chID).Scan(&adID))
 
-	c1, err := s.SaveBroadcastChat(ctx, domain.BroadcastChat{Ref: "@chat_one", Keywords: []string{"#реклама"}, Enabled: true, CooldownHours: 24})
+	c1, err := s.SaveBroadcastChat(ctx, domain.BroadcastChat{Ref: "@chat_one", Keywords: []string{"#реклама"}, Enabled: true, CooldownHours: 24, AllChannels: true, ModeratorID: 1234})
 	must(err)
-	c2, err := s.SaveBroadcastChat(ctx, domain.BroadcastChat{Ref: "@chat_two", Enabled: true})
+	c2, err := s.SaveBroadcastChat(ctx, domain.BroadcastChat{Ref: "@chat_two", Enabled: true, ChannelIDs: []int64{chID}})
 	must(err)
 	if _, err = s.SaveBroadcastChat(ctx, domain.BroadcastChat{Ref: "@chat_one", Enabled: true}); err == nil {
 		t.Fatal("a duplicate chat must be refused")
@@ -47,7 +156,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 		t.Fatalf("keywords not stored: %+v %+v", c1.Keywords, c2.Keywords)
 	}
 
-	runID, err := s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "pass", Status: domain.RunRunning, DelayMin: 5, DelayMax: 10},
+	runID, err := s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "pass", ChannelID: &chID, Status: domain.RunRunning, DelayMin: 5, DelayMax: 10},
 		[]SendPlan{{c1.ID, adID}, {c2.ID, adID}})
 	must(err)
 
@@ -56,6 +165,26 @@ func TestBroadcastLifecycle(t *testing.T) {
 	must(err)
 	if !ok || send.ChatID != c1.ID || send.Status != domain.SendSending || run.ID != runID || run.Queued != 2 {
 		t.Fatalf("claim: ok=%v send=%+v run=%+v", ok, send, run)
+	}
+	if allowed, err := s.CanSendBroadcast(ctx, send.ID); err != nil || !allowed {
+		t.Fatalf("global recipient must be eligible: %v %v", allowed, err)
+	}
+	must(s.RecordFirstBroadcastReceipt(ctx, send.ID, 76))
+	reserved, err := s.ReserveSubscription(ctx, send.ID, 1000, 3000000000, c1.ModeratorID, false)
+	must(err)
+	if !reserved {
+		t.Fatal("the opted-in send must reserve its subscription")
+	}
+	must(s.SetSubscriptionState(ctx, send.ID, "subscribed", ""))
+	reserved, err = s.ReserveSubscriptionRetry(ctx, send.ID, c1.ModeratorID)
+	must(err)
+	if !reserved {
+		t.Fatal("the confirmed subscription may reserve one retry")
+	}
+	reserved, err = s.ReserveSubscriptionRetry(ctx, send.ID, c1.ModeratorID)
+	must(err)
+	if reserved {
+		t.Fatal("the retry reservation must be consumed exactly once")
 	}
 	must(s.SetSendLink(ctx, send.ID, "https://t.me/+SEND1"))
 	must(s.MarkSendSent(ctx, send.ID, 77, "https://t.me/+SEND1"))
@@ -138,13 +267,11 @@ func TestBroadcastLifecycle(t *testing.T) {
 		t.Fatalf("recover: %d %v", n, err)
 	}
 
-	// a changed reference means another chat that is not joined yet
-	must(s.MarkChatJoined(ctx, c2.ID, "Chat Two"))
+	// An existing chat remains bound to its history.
+	must(s.MarkChatJoined(ctx, c2.ID, "Chat Two", 3000000001))
 	c2.Ref = "@chat_three"
-	c2, err = s.SaveBroadcastChat(ctx, c2)
-	must(err)
-	if c2.JoinedAt != nil {
-		t.Fatal("a new reference must reset the join")
+	if _, err = s.SaveBroadcastChat(ctx, c2); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("replacing a chat must retain its history: %v", err)
 	}
 
 	must(s.SaveUserbotSession(ctx, []byte("sealed")))
@@ -156,8 +283,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if _, err := s.UserbotSession(ctx); err == nil {
 		t.Fatal("the session must be gone")
 	}
-	must(s.DeleteBroadcastChat(ctx, c1.ID))
-	if _, err = s.BroadcastSend(ctx, send.ID); err == nil {
-		t.Fatal("deleting a chat removes its sends")
+	if err = s.DeleteBroadcastChat(ctx, c1.ID); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("deleting a chat with history must be refused: %v", err)
 	}
 }

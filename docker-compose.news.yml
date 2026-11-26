@@ -16,6 +16,7 @@ services:
       DATABASE_URL: postgres://postgres:postgres@postgres:5432/main?sslmode=disable
       NEWS_SERVICE_TOKEN: ${NEWS_SERVICE_TOKEN:?Set a random NEWS_SERVICE_TOKEN}
       NEWS_SECRET_KEY: ${NEWS_SECRET_KEY:-}   # only for channels that still keep their own bot token
+      NEWS_CHAT_SEARCH_PROVIDER: ${NEWS_CHAT_SEARCH_PROVIDER:-chatcrawler}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}   # the shared bot of all channels (same secret as gpu-be)
       TELEGRAM_API_BASE: ${TELEGRAM_API_URL:-}      # own Bot API server, see docker-compose.telegram.yml
       LLM_PROVIDER: ${LLM_PROVIDER:-openrouter}   # openrouter | anthropic

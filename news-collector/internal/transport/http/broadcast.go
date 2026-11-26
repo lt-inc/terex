@@ -3,9 +3,11 @@ package http
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"terex/news-collector/internal/domain"
+	"terex/news-collector/internal/repository/postgres"
 	"terex/news-collector/internal/service"
 )
 
@@ -19,6 +21,13 @@ func registerBroadcast(api *http.ServeMux, a *API) {
 	api.HandleFunc("GET /api/broadcast/chats", a.listBroadcastChats)
 	api.HandleFunc("POST /api/broadcast/chats", a.saveBroadcastChat)
 	api.HandleFunc("POST /api/broadcast/chats/import", a.importBroadcastChats)
+	api.HandleFunc("POST /api/broadcast/chats/bulk", a.bulkBroadcastChats)
+	api.HandleFunc("GET /api/broadcast/search/{id}", a.chatSearch)
+	api.HandleFunc("PUT /api/broadcast/search/{id}", a.chatSearch)
+	api.HandleFunc("POST /api/broadcast/search/{id}/run", a.runChatSearch)
+	api.HandleFunc("GET /api/broadcast/search/{id}/findings", a.chatFindings)
+	api.HandleFunc("POST /api/broadcast/search/{id}/import", a.importChatFindings)
+	api.HandleFunc("POST /api/broadcast/search/{id}/review", a.reviewChatFindings)
 	api.HandleFunc("PATCH /api/broadcast/chats/{id}", a.saveBroadcastChat)
 	api.HandleFunc("DELETE /api/broadcast/chats/{id}", a.deleteBroadcastChat)
 
@@ -144,6 +153,8 @@ func (a *API) importBroadcastChats(w http.ResponseWriter, r *http.Request) {
 		Text          string   `json:"text"`
 		Keywords      []string `json:"keywords"`
 		CooldownHours *int     `json:"cooldown_hours"`
+		AllChannels   bool     `json:"all_channels"`
+		ChannelIDs    []int64  `json:"channel_ids"`
 	}{}
 	if err := decode(r, &in); err != nil {
 		a.badBody(w, err)
@@ -153,7 +164,8 @@ func (a *API) importBroadcastChats(w http.ResponseWriter, r *http.Request) {
 	if in.CooldownHours != nil {
 		cooldown = *in.CooldownHours
 	}
-	out, err := a.Svc.ImportBroadcastChats(r.Context(), in.Text, in.Keywords, cooldown)
+	out, err := a.Svc.ImportBroadcastChats(r.Context(), in.Text, in.Keywords, cooldown,
+		domain.BroadcastChat{AllChannels: in.AllChannels, ChannelIDs: in.ChannelIDs})
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -168,6 +180,125 @@ func (a *API) deleteBroadcastChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Svc.DeleteBroadcastChat(r.Context(), n); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, map[string]bool{"ok": true})
+}
+
+func (a *API) bulkBroadcastChats(w http.ResponseWriter, r *http.Request) {
+	var in postgres.ChatBulk
+	if err := decode(r, &in); err != nil {
+		a.badBody(w, err)
+		return
+	}
+	n, err := a.Svc.BulkChatSettings(r.Context(), in)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, map[string]int64{"updated": n})
+}
+
+func (a *API) chatSearch(w http.ResponseWriter, r *http.Request) {
+	n, ok := id(r)
+	if !ok {
+		notFound(w)
+		return
+	}
+	var out service.SearchSettings
+	var err error
+	if r.Method == http.MethodPut {
+		var in postgres.SearchProfile
+		if err = decode(r, &in); err != nil {
+			a.badBody(w, err)
+			return
+		}
+		in.ChannelID = n
+		out, err = a.Svc.SaveChatSearch(r.Context(), in)
+	} else {
+		out, err = a.Svc.ChatSearchSettings(r.Context(), n)
+	}
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, out)
+}
+
+func (a *API) runChatSearch(w http.ResponseWriter, r *http.Request) {
+	n, ok := id(r)
+	if !ok {
+		notFound(w)
+		return
+	}
+	out, err := a.Svc.QueueChatSearch(r.Context(), n)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 202, out)
+}
+
+func (a *API) chatFindings(w http.ResponseWriter, r *http.Request) {
+	n, ok := id(r)
+	if !ok {
+		notFound(w)
+		return
+	}
+	var offset int
+	if raw := r.URL.Query().Get("offset"); raw != "" {
+		var err error
+		if offset, err = strconv.Atoi(raw); err != nil {
+			a.badBody(w, err)
+			return
+		}
+	}
+	out, err := a.Svc.ChatFindings(r.Context(), n, offset)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	more := len(out) > 50
+	if more {
+		out = out[:50]
+	}
+	write(w, 200, map[string]any{"items": out, "more": more})
+}
+
+func (a *API) importChatFindings(w http.ResponseWriter, r *http.Request) {
+	n, ok := id(r)
+	if !ok {
+		notFound(w)
+		return
+	}
+	var in struct {
+		Text string `json:"text"`
+	}
+	if err := decode(r, &in); err != nil {
+		a.badBody(w, err)
+		return
+	}
+	created, err := a.Svc.ImportChatFindings(r.Context(), n, in.Text)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, map[string]int{"created": created})
+}
+
+func (a *API) reviewChatFindings(w http.ResponseWriter, r *http.Request) {
+	n, ok := id(r)
+	if !ok {
+		notFound(w)
+		return
+	}
+	var in postgres.FindingReview
+	if err := decode(r, &in); err != nil {
+		a.badBody(w, err)
+		return
+	}
+	if err := a.Svc.ReviewChatFindings(r.Context(), n, in); err != nil {
 		a.fail(w, r, err)
 		return
 	}

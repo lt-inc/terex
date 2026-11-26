@@ -63,6 +63,8 @@ type Status struct {
 type Chat struct {
 	Title string
 	ID    int64
+	peer  peers.Peer
+	h     *handle
 }
 
 // Image is a picture to attach to a post.
@@ -92,6 +94,7 @@ type Manager struct {
 	lastErr   string
 	self      *tg.User
 	restartCh chan struct{}
+	watch     *SubscriptionWatch
 }
 
 type handle struct {
@@ -198,7 +201,13 @@ func (m *Manager) Run(ctx context.Context) {
 }
 
 func (m *Manager) session(ctx context.Context, dial dcs.DialFunc) error {
-	opts := telegram.Options{SessionStorage: m.cfg.Storage}
+	var h *handle
+	opts := telegram.Options{SessionStorage: m.cfg.Storage, UpdateHandler: telegram.UpdateHandlerFunc(func(ctx context.Context, u tg.UpdatesClass) error {
+		m.mu.Lock()
+		active := h
+		m.mu.Unlock()
+		return m.gateUpdates(ctx, active, u)
+	})}
 	if dial != nil {
 		opts.Resolver = dcs.Plain(dcs.PlainOptions{Dial: dial})
 	}
@@ -207,12 +216,12 @@ func (m *Manager) session(ctx context.Context, dial dcs.DialFunc) error {
 	defer cancel()
 	return client.Run(runCtx, func(ctx context.Context) error {
 		api := client.API()
-		h := &handle{client: client, api: api, peers: peers.Options{}.Build(api)}
 		st, err := client.Auth().Status(ctx)
 		if err != nil {
 			return err
 		}
 		m.mu.Lock()
+		h = &handle{client: client, api: api, peers: peers.Options{}.Build(api)}
 		m.h, m.lastErr, m.codeHash = h, "", ""
 		if st.Authorized {
 			m.state, m.self = StateReady, st.User
@@ -371,12 +380,17 @@ func (m *Manager) Join(ctx context.Context, ref string) (Chat, error) {
 	}
 	switch c := p.(type) {
 	case peers.Channel:
-		if err := c.Join(ctx); err != nil && !tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
-			return Chat{}, wrapRPC(err)
+		if c.IsBroadcast() {
+			return Chat{}, errors.New("broadcast destination must be a group")
 		}
-		return Chat{Title: c.VisibleName(), ID: c.ID()}, nil
+		if !isInvite(ref) {
+			if err := c.Join(ctx); err != nil && !tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
+				return Chat{}, wrapRPC(err)
+			}
+		}
+		return Chat{Title: c.VisibleName(), ID: c.ID(), peer: c, h: h}, nil
 	case peers.Chat:
-		return Chat{Title: c.VisibleName(), ID: c.ID()}, nil
+		return Chat{Title: c.VisibleName(), ID: c.ID(), peer: c, h: h}, nil
 	}
 	return Chat{}, errors.New("this is a person, not a chat")
 }
@@ -384,6 +398,13 @@ func (m *Manager) Join(ctx context.Context, ref string) (Chat, error) {
 func isInvite(ref string) bool {
 	r := strings.ToLower(ref)
 	return strings.Contains(r, "t.me/+") || strings.Contains(r, "t.me/joinchat/") || strings.HasPrefix(r, "tg://join") || strings.HasPrefix(r, "tg:join")
+}
+
+func (c Chat) GroupChannelID() int64 {
+	if p, ok := c.peer.(peers.Channel); ok && p.IsSupergroup() {
+		return c.ID
+	}
+	return 0
 }
 
 func (m *Manager) resolve(ctx context.Context, h *handle, ref string) (peers.Peer, error) {
@@ -404,16 +425,16 @@ func (m *Manager) resolve(ctx context.Context, h *handle, ref string) (peers.Pee
 }
 
 // Send posts the HTML text (with the picture as its caption when one is given) and returns the message id.
-func (m *Manager) Send(ctx context.Context, ref, text string, img *Image) (int, error) {
+func (m *Manager) SendJoined(ctx context.Context, chat Chat, text string, img *Image) (int, error) {
 	h, err := m.ready()
 	if err != nil {
 		return 0, err
 	}
-	p, err := m.resolve(ctx, h, ref)
-	if err != nil {
-		return 0, err
+	if chat.h != h || chat.peer == nil {
+		return 0, ErrNotReady
 	}
-	b := message.NewSender(h.api).To(p.InputPeer())
+	peer := chat.peer.InputPeer()
+	b := message.NewSender(h.api).To(peer)
 	var upd tg.UpdatesClass
 	styled := html.String(nil, text)
 	if img != nil {
@@ -428,7 +449,7 @@ func (m *Manager) Send(ctx context.Context, ref, text string, img *Image) (int, 
 	if err != nil {
 		return 0, wrapRPC(err)
 	}
-	return messageID(upd), nil
+	return messageID(upd, peer), nil
 }
 
 // Exists tells whether the message is still in the chat (moderation bots delete foreign posts).
@@ -464,32 +485,51 @@ func (m *Manager) Exists(ctx context.Context, ref string, id int) (bool, error) 
 	return false, nil
 }
 
-func messageID(u tg.UpdatesClass) int {
+func messageID(u tg.UpdatesClass, peer tg.InputPeerClass) int {
 	switch v := u.(type) {
 	case *tg.UpdateShortSentMessage:
 		return v.ID
 	case *tg.Updates:
-		return fromUpdates(v.Updates)
+		return fromUpdates(v.Updates, peer)
 	case *tg.UpdatesCombined:
-		return fromUpdates(v.Updates)
+		return fromUpdates(v.Updates, peer)
 	}
 	return 0
 }
 
-func fromUpdates(list []tg.UpdateClass) int {
+func fromUpdates(list []tg.UpdateClass, peer tg.InputPeerClass) int {
+	var id int
 	for _, u := range list {
+		var message tg.MessageClass
 		switch v := u.(type) {
 		case *tg.UpdateNewChannelMessage:
-			if m, ok := v.Message.(*tg.Message); ok {
-				return m.ID
-			}
+			message = v.Message
 		case *tg.UpdateNewMessage:
-			if m, ok := v.Message.(*tg.Message); ok {
-				return m.ID
-			}
+			message = v.Message
 		}
+		m, ok := message.(*tg.Message)
+		if !ok || !m.Out || !matchesOutputPeer(peer, m.PeerID) {
+			continue
+		}
+		if id != 0 && id != m.ID {
+			return 0
+		}
+		id = m.ID
 	}
-	return 0
+	return id
+}
+
+func matchesOutputPeer(input tg.InputPeerClass, output tg.PeerClass) bool {
+	switch p := input.(type) {
+	case *tg.InputPeerChannel:
+		q, ok := output.(*tg.PeerChannel)
+		return ok && p.ChannelID == q.ChannelID
+	case *tg.InputPeerChat:
+		q, ok := output.(*tg.PeerChat)
+		return ok && p.ChatID == q.ChatID
+	default:
+		return false
+	}
 }
 
 // wrapRPC turns Telegram's flood control into a FloodError and keeps other errors readable.
@@ -501,7 +541,7 @@ func wrapRPC(err error) error {
 		return &FloodError{Wait: d}
 	}
 	if rpc, ok := errors.AsType[*tgerr.Error](err); ok {
-		return fmt.Errorf("telegram: %s", rpc.Type)
+		return fmt.Errorf("telegram: %s: %w", rpc.Type, err)
 	}
 	return err
 }

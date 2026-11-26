@@ -27,8 +27,12 @@ type BroadcastChat struct {
 	Title         string     `json:"title"`
 	Keywords      []string   `json:"keywords"`
 	Note          string     `json:"note"`
+	RulesURL      string     `json:"rules_url"`
 	Enabled       bool       `json:"enabled"`
-	CooldownHours int        `json:"cooldown_hours"` // minimum pause between two adverts in this chat
+	AllChannels   bool       `json:"all_channels"`
+	ChannelIDs    []int64    `json:"channel_ids"`
+	ModeratorID   int64      `json:"subscription_moderator_id"` // zero disables subscription handling
+	CooldownHours int        `json:"cooldown_hours"`            // minimum pause between two adverts in this chat
 	JoinedAt      *time.Time `json:"joined_at"`
 	LastError     string     `json:"last_error"`
 	Sent          int        `json:"sent"`
@@ -42,6 +46,7 @@ type BroadcastChat struct {
 // BroadcastRun is an advertising pass.
 type BroadcastRun struct {
 	ID         int64      `json:"id"`
+	ChannelID  *int64     `json:"channel_id"` // legacy runs can contain ads from multiple channels
 	Name       string     `json:"name"`
 	Status     string     `json:"status"`
 	DelayMin   int        `json:"delay_min"` // seconds between two sends
@@ -65,6 +70,7 @@ type BroadcastRun struct {
 // RunAd is an advert taking part in a run, with the channel it promotes.
 type RunAd struct {
 	ID           int64  `json:"id"`
+	ChannelID    int64  `json:"channel_id"`
 	Title        string `json:"title"`
 	ChannelTitle string `json:"channel_title"`
 	Sends        int    `json:"sends"`
@@ -73,21 +79,42 @@ type RunAd struct {
 
 // BroadcastSend is one advert posted (or to be posted) into one chat, with its own invite link.
 type BroadcastSend struct {
-	ID         int64      `json:"id"`
-	RunID      int64      `json:"run_id"`
-	ChatID     int64      `json:"chat_id"`
-	ChatRef    string     `json:"chat_ref"`
-	ChatTitle  string     `json:"chat_title"`
-	AdPostID   int64      `json:"ad_post_id"`
-	AdTitle    string     `json:"ad_title"`
-	Status     string     `json:"status"`
-	Error      string     `json:"error"`
-	InviteLink string     `json:"invite_link"`
-	MessageID  *int64     `json:"message_id"`
-	Survived   *bool      `json:"survived"`
-	Checks     int        `json:"checks"`
-	CheckedAt  *time.Time `json:"checked_at"`
-	SentAt     *time.Time `json:"sent_at"`
-	Joins      int        `json:"joins"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID                    int64      `json:"id"`
+	RunID                 int64      `json:"run_id"`
+	ChatID                int64      `json:"chat_id"`
+	ChatRef               string     `json:"chat_ref"`
+	ChatTitle             string     `json:"chat_title"`
+	AdPostID              int64      `json:"ad_post_id"`
+	AdTitle               string     `json:"ad_title"`
+	Status                string     `json:"status"`
+	Error                 string     `json:"error"`
+	InviteLink            string     `json:"invite_link"`
+	MessageID             *int64     `json:"message_id"`
+	FirstMessageID        *int64     `json:"first_message_id"`
+	SubscriptionChannelID *int64     `json:"subscription_channel_id"`
+	SubscriptionState     string     `json:"subscription_state"`
+	SubscriptionNote      string     `json:"subscription_note"`
+	SubscriptionRetried   bool       `json:"subscription_retried"`
+	Uncertain             bool       `json:"uncertain"`
+	Survived              *bool      `json:"survived"`
+	Checks                int        `json:"checks"`
+	CheckedAt             *time.Time `json:"checked_at"`
+	SentAt                *time.Time `json:"sent_at"`
+	Joins                 int        `json:"joins"`
+	CreatedAt             time.Time  `json:"created_at"`
+}
+
+func (c BroadcastChat) Eligible(channelID int64) bool {
+	if !c.Enabled {
+		return false
+	}
+	if c.AllChannels {
+		return true
+	}
+	for _, id := range c.ChannelIDs {
+		if id == channelID {
+			return true
+		}
+	}
+	return false
 }

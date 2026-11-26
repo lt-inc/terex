@@ -5,6 +5,8 @@ import type {
   BroadcastRun,
   BroadcastRunDetail,
   BroadcastRunInput,
+  ChatFinding,
+  ChatSearchProfile,
   UserbotStatus,
 } from "@/types/broadcast";
 
@@ -21,8 +23,26 @@ export const fetchBroadcastChats = (signal?: AbortSignal) => request<BroadcastCh
 export const createBroadcastChat = (chat: Partial<BroadcastChat>) => request<BroadcastChat>(`${base}/chats`, json("POST", chat));
 export const updateBroadcastChat = (id: number, patch: Partial<BroadcastChat>) => request<BroadcastChat>(`${base}/chats/${id}`, json("PATCH", patch));
 export const deleteBroadcastChat = (id: number) => request<{ ok: boolean }>(`${base}/chats/${id}`, { method: "DELETE" });
-export const importBroadcastChats = (text: string, keywords: string[], cooldownHours: number) =>
-  request<BroadcastImportResult>(`${base}/chats/import`, json("POST", { text, keywords, cooldown_hours: cooldownHours }));
+export const importBroadcastChats = (text: string, keywords: string[], cooldownHours: number, scope: { all_channels: boolean; channel_ids: number[] }) =>
+  request<BroadcastImportResult>(`${base}/chats/import`, json("POST", { text, keywords, cooldown_hours: cooldownHours, ...scope }));
+export const bulkBroadcastChats = (ids: number[], patch: { enabled?: boolean; all_channels?: boolean; add_channel_ids?: number[]; remove_channel_ids?: number[] }) =>
+  request<{ updated: number }>(`${base}/chats/bulk`, json("POST", { chat_ids: ids, ...patch }));
+
+export const fetchChatSearch = (id: number, signal?: AbortSignal) => request<ChatSearchProfile>(`${base}/search/${id}`, { signal });
+export const saveChatSearch = (id: number, form: Pick<ChatSearchProfile, "phrases" | "language" | "enabled" | "interval_days">) =>
+  request<ChatSearchProfile>(`${base}/search/${id}`, json("PUT", form));
+export const queueChatSearch = (id: number) => request<ChatSearchProfile>(`${base}/search/${id}/run`, json("POST", {}));
+export const fetchChatFindings = (id: number, offset: number, signal?: AbortSignal) =>
+  request<{ items: ChatFinding[]; more: boolean }>(`${base}/search/${id}/findings?offset=${offset}`, { signal });
+export const importChatFindings = (id: number, text: string) =>
+  request<{ created: number }>(`${base}/search/${id}/import`, json("POST", { text }));
+export const reviewChatFindings = (id: number, body: { ids: number[]; approve: boolean; channel_ids?: number[]; all_channels?: boolean; rules?: string; rules_url?: string }) =>
+  request<{ ok: boolean }>(`${base}/search/${id}/review`, json("POST", body));
+
+export const chatLink = (ref: string) => ref.startsWith("@") ? `https://t.me/${ref.slice(1)}` : ref;
+export const chatMatches = (chat: BroadcastChat, query: string) => `${chat.title} ${chat.ref}`.toLowerCase().includes(query.trim().toLowerCase());
+export const chatEligible = (chat: BroadcastChat, channel: number) => channel > 0 && chat.enabled && (chat.all_channels || chat.channel_ids?.includes(channel));
+export const toggleID = (ids: number[], id: number) => ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id];
 
 export const fetchBroadcastRuns = (signal?: AbortSignal) => request<BroadcastRun[]>(`${base}/runs`, { signal });
 export const fetchBroadcastRun = (id: number, signal?: AbortSignal) => request<BroadcastRunDetail>(`${base}/runs/${id}`, { signal });
