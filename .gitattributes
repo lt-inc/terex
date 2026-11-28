@@ -1,1 +1,5 @@
 *.sh text eol=lf
+
+# Always store and check out text files with LF, on every OS. Without this Windows clones (core.autocrlf=true)
+# get CRLF, and Terraform in the k3s repo sees "whitespace changes" in the Grafana dashboards it reads.
+* text=auto eol=lf
