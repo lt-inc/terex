@@ -122,6 +122,9 @@ func TestBroadcastDiscovery(t *testing.T) {
 	if recipient.AllChannels || !recipient.Eligible(first) || !recipient.Eligible(second) || recipient.Eligible(0) {
 		t.Fatalf("approval must enable just the chosen channels, including after restart: %+v", recipient)
 	}
+	if recipient.ModeratorID != domain.DefaultBroadcastModeratorID {
+		t.Fatalf("newly approved chat moderator = %d", recipient.ModeratorID)
+	}
 	job, _, err = s.ClaimSearch(ctx, ref, now.AddDate(0, 0, 8))
 	must(err)
 	if job.ID == 0 || job.ChannelID != first {
@@ -267,7 +270,20 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 
 	// finishing, failing, retrying
-	must(s.MarkSendEnded(ctx, sends[1].ID, domain.SendFailed, "boom"))
+	must(s.BlacklistRejectedSend(ctx, sends[1].ID, "Telegram refused to write"))
+	excluded, err := s.BroadcastChat(ctx, c2.ID)
+	must(err)
+	if excluded.BlacklistedAt == nil || excluded.Eligible(chID) || excluded.BlacklistReason == "" {
+		t.Fatalf("Telegram rejection must exclude the chat: %+v", excluded)
+	}
+	if n, err := s.RetryBroadcastSends(ctx, runID); err != nil || n != 0 {
+		t.Fatalf("a blacklisted chat must not be retried: %d %v", n, err)
+	}
+	if _, err = s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "blocked", ChannelID: &chID, Status: domain.RunPaused, DelayMin: 5, DelayMax: 10},
+		[]SendPlan{{c2.ID, adID}}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a blacklisted chat must not be a recipient: %v", err)
+	}
+	must(s.RestoreBlacklistedChat(ctx, c2.ID))
 	if done, err := s.FinishRunIfDone(ctx, runID); err != nil || !done {
 		t.Fatalf("finish: %v %v", done, err)
 	}

@@ -20,6 +20,8 @@ export const userbotPassword = (password: string) => request<UserbotStatus>(`${b
 export const userbotLogout = () => request<UserbotStatus>(`${base}/userbot/logout`, json("POST", {}));
 
 export const fetchBroadcastChats = (signal?: AbortSignal) => request<BroadcastChat[]>(`${base}/chats`, { signal });
+export const fetchBlacklistedChats = () => request<BroadcastChat[]>(`${base}/chats?blacklisted=1`);
+export const restoreBroadcastChat = (id: number) => request<{ ok: boolean }>(`${base}/chats/${id}/restore`, { method: "POST" });
 export const createBroadcastChat = (chat: Partial<BroadcastChat>) => request<BroadcastChat>(`${base}/chats`, json("POST", chat));
 export const updateBroadcastChat = (id: number, patch: Partial<BroadcastChat>) => request<BroadcastChat>(`${base}/chats/${id}`, json("PATCH", patch));
 export const deleteBroadcastChat = (id: number) => request<{ ok: boolean }>(`${base}/chats/${id}`, { method: "DELETE" });

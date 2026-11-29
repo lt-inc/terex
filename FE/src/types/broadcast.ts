@@ -22,6 +22,8 @@ export interface BroadcastChat {
   all_channels: boolean;
   channel_ids: number[];
   subscription_moderator_id: number;
+  blacklisted_at: string | null;
+  blacklist_reason: string;
   cooldown_hours: number;
   joined_at: string | null;
   last_error: string;

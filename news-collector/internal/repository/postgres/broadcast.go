@@ -65,13 +65,14 @@ const chatCols = `c.id, c.ref, c.title, c.keywords, c.note, c.enabled, c.cooldow
  (SELECT count(*) FROM news_collector.broadcast_sends s WHERE s.chat_id=c.id AND s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends s ON s.id=j.send_id WHERE s.chat_id=c.id),
  (SELECT max(sent_at) FROM news_collector.broadcast_sends s WHERE s.chat_id=c.id AND s.status='sent'),
- c.created_at,c.all_channels,c.subscription_moderator_id,c.rules_url,ARRAY(
+ c.created_at,c.all_channels,c.subscription_moderator_id,c.rules_url,c.blacklisted_at,c.blacklist_reason,ARRAY(
  SELECT m.channel_id FROM news_collector.broadcast_chat_channels m WHERE m.chat_id=c.id ORDER BY m.channel_id)`
 
 func scanChat(r pgx.Row) (domain.BroadcastChat, error) {
 	var c domain.BroadcastChat
 	err := r.Scan(&c.ID, &c.Ref, &c.Title, &c.Keywords, &c.Note, &c.Enabled, &c.CooldownHours, &c.JoinedAt, &c.LastError,
-		&c.Sent, &c.Survived, &c.Deleted, &c.Joins, &c.LastSentAt, &c.CreatedAt, &c.AllChannels, &c.ModeratorID, &c.RulesURL, &c.ChannelIDs)
+		&c.Sent, &c.Survived, &c.Deleted, &c.Joins, &c.LastSentAt, &c.CreatedAt, &c.AllChannels, &c.ModeratorID, &c.RulesURL,
+		&c.BlacklistedAt, &c.BlacklistReason, &c.ChannelIDs)
 	if c.Keywords == nil {
 		c.Keywords = []string{}
 	}
@@ -217,7 +218,7 @@ func (s *Store) CreateBroadcastRun(ctx context.Context, r domain.BroadcastRun, p
 	for _, p := range plan {
 		tag, err := tx.Exec(ctx, `INSERT INTO news_collector.broadcast_sends(run_id,chat_id,ad_post_id)
  SELECT $1,c.id,a.id FROM news_collector.broadcast_chats c CROSS JOIN news_collector.ad_posts a
- WHERE c.id=$2 AND a.id=$3 AND c.enabled AND a.status<>'revoked' AND a.channel_id=$4
+ WHERE c.id=$2 AND a.id=$3 AND c.enabled AND c.blacklisted_at IS NULL AND a.status<>'revoked' AND a.channel_id=$4
  AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels WHERE chat_id=c.id AND channel_id=$4))`,
 			id, p.ChatID, p.AdPostID, r.ChannelID)
 		if err != nil {
@@ -407,6 +408,24 @@ func (s *Store) MarkSendEnded(ctx context.Context, id int64, status, msg string)
 	return err
 }
 
+func (s *Store) BlacklistRejectedSend(ctx context.Context, id int64, reason string) error {
+	_, err := s.pool.Exec(ctx, `WITH rejected AS (
+ UPDATE news_collector.broadcast_sends SET status='failed',error=$2
+ WHERE id=$1 AND status='sending' RETURNING chat_id
+ ) UPDATE news_collector.broadcast_chats c SET blacklisted_at=now(),blacklist_reason=$2
+ FROM rejected WHERE c.id=rejected.chat_id AND c.blacklisted_at IS NULL`, id, reason)
+	return err
+}
+
+func (s *Store) RestoreBlacklistedChat(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_chats SET blacklisted_at=NULL,blacklist_reason=''
+ WHERE id=$1 AND blacklisted_at IS NOT NULL`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return err
+}
+
 func (s *Store) RequeueSend(ctx context.Context, id int64, msg string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='queued', error=$2 WHERE id=$1`, id, msg)
 	return err
@@ -414,8 +433,9 @@ func (s *Store) RequeueSend(ctx context.Context, id int64, msg string) error {
 
 // RetryBroadcastSends puts the failed sends of a run back in the queue.
 func (s *Store) RetryBroadcastSends(ctx context.Context, runID int64) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='queued', error=''
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET status='queued', error=''
  WHERE run_id=$1 AND status='failed' AND message_id IS NULL AND first_message_id IS NULL
+ AND EXISTS (SELECT 1 FROM news_collector.broadcast_chats c WHERE c.id=s.chat_id AND c.blacklisted_at IS NULL)
  AND NOT uncertain AND NOT subscription_retried AND subscription_channel_id IS NULL`, runID)
 	return tag.RowsAffected(), err
 }

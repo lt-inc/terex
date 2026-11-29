@@ -30,6 +30,7 @@ func registerBroadcast(api *http.ServeMux, a *API) {
 	api.HandleFunc("POST /api/broadcast/search/{id}/review", a.reviewChatFindings)
 	api.HandleFunc("PATCH /api/broadcast/chats/{id}", a.saveBroadcastChat)
 	api.HandleFunc("DELETE /api/broadcast/chats/{id}", a.deleteBroadcastChat)
+	api.HandleFunc("POST /api/broadcast/chats/{id}/restore", a.restoreBroadcastChat)
 
 	api.HandleFunc("GET /api/broadcast/runs", a.listBroadcastRuns)
 	api.HandleFunc("POST /api/broadcast/runs", a.createBroadcastRun)
@@ -99,7 +100,7 @@ func (a *API) userbotLogout(w http.ResponseWriter, r *http.Request) {
 // ---- chats ----
 
 func (a *API) listBroadcastChats(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Svc.ListBroadcastChats(r.Context())
+	out, err := a.Svc.ListBroadcastChats(r.Context(), r.URL.Query().Get("blacklisted") == "1")
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -108,7 +109,7 @@ func (a *API) listBroadcastChats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) saveBroadcastChat(w http.ResponseWriter, r *http.Request) {
-	c := domain.BroadcastChat{Enabled: true, CooldownHours: 24}
+	c := domain.BroadcastChat{Enabled: true, CooldownHours: 24, ModeratorID: domain.DefaultBroadcastModeratorID}
 	code := 201
 	if r.Method == http.MethodPatch {
 		n, ok := id(r)
@@ -116,7 +117,7 @@ func (a *API) saveBroadcastChat(w http.ResponseWriter, r *http.Request) {
 			notFound(w)
 			return
 		}
-		cur, err := a.Svc.ListBroadcastChats(r.Context())
+		cur, err := a.Svc.ListBroadcastChats(r.Context(), false)
 		if err != nil {
 			a.fail(w, r, err)
 			return
@@ -146,6 +147,19 @@ func (a *API) saveBroadcastChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, code, out)
+}
+
+func (a *API) restoreBroadcastChat(w http.ResponseWriter, r *http.Request) {
+	n, ok := id(r)
+	if !ok {
+		notFound(w)
+		return
+	}
+	if err := a.Svc.RestoreBlacklistedChat(r.Context(), n); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, map[string]bool{"ok": true})
 }
 
 func (a *API) importBroadcastChats(w http.ResponseWriter, r *http.Request) {

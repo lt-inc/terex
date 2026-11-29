@@ -181,8 +181,22 @@ func NormalizeKeywords(in []string) ([]string, error) {
 	return out, nil
 }
 
-func (s *Service) ListBroadcastChats(ctx context.Context) ([]domain.BroadcastChat, error) {
-	return s.store.BroadcastChats(ctx)
+func (s *Service) ListBroadcastChats(ctx context.Context, blacklisted bool) ([]domain.BroadcastChat, error) {
+	chats, err := s.store.BroadcastChats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	visible := chats[:0]
+	for _, chat := range chats {
+		if (chat.BlacklistedAt != nil) == blacklisted {
+			visible = append(visible, chat)
+		}
+	}
+	return visible, nil
+}
+
+func (s *Service) RestoreBlacklistedChat(ctx context.Context, id int64) error {
+	return s.store.RestoreBlacklistedChat(ctx, id)
 }
 
 func (s *Service) SaveBroadcastChat(ctx context.Context, c domain.BroadcastChat) (domain.BroadcastChat, error) {
@@ -286,7 +300,8 @@ func (s *Service) ImportBroadcastChats(ctx context.Context, text string, keyword
 				continue
 			}
 		}
-		c := domain.BroadcastChat{Ref: ref, Keywords: kws, Enabled: true, CooldownHours: cooldownHours}
+		c := domain.BroadcastChat{Ref: ref, Keywords: kws, Enabled: true, CooldownHours: cooldownHours,
+			ModeratorID: domain.DefaultBroadcastModeratorID}
 		if len(scope) > 0 {
 			c.ChannelIDs, c.AllChannels = scope[0].ChannelIDs, scope[0].AllChannels
 		}
@@ -562,9 +577,19 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 			log.Warn("broadcast: result not saved", "err", err)
 		}
 	}
+	reject := func(reason string) {
+		if err := s.store.BlacklistRejectedSend(bg, send.ID, reason); err != nil {
+			log.Warn("broadcast: blacklist update failed", "err", err)
+			end(domain.SendFailed, reason)
+		}
+	}
 	chat, err := s.store.BroadcastChat(bg, send.ChatID)
 	if err != nil {
 		end(domain.SendFailed, "the chat was removed")
+		return 0, false
+	}
+	if chat.BlacklistedAt != nil {
+		end(domain.SendSkipped, "Чат в чёрном списке.")
 		return 0, false
 	}
 	if !chat.Enabled {
@@ -743,7 +768,11 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 		} else if gate != nil {
 			if earlySubscription || gate.Joined {
 				manualGate("Модератор по-прежнему ограничивает публикацию после подписки.")
-				end(domain.SendFailed, "subscription requirement still blocks the send")
+				if definite {
+					reject("Telegram запретил отправку в этот чат даже после подписки.")
+				} else {
+					end(domain.SendFailed, "subscription requirement still blocks the send")
+				}
 				return 0, true
 			}
 			if err := subscribe(gate); err != nil {
@@ -765,7 +794,9 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 			msgID, err = s.bot.SendJoined(ctx, info, text, img)
 			if err != nil || msgID <= 0 {
 				manualGate("Повторная отправка не подтверждена.")
-				if userbot.IsDefiniteWriteRejection(err) || errors.As(err, &flood) {
+				if userbot.IsDefiniteWriteRejection(err) {
+					reject("Telegram запретил отправку в этот чат после повторной попытки.")
+				} else if errors.As(err, &flood) {
 					end(domain.SendFailed, "Telegram refused the single retry")
 				} else {
 					uncertain()
@@ -777,7 +808,7 @@ func (s *Service) processSend(ctx context.Context, send domain.BroadcastSend, ru
 	}
 	if definite {
 		revoke()
-		end(domain.SendFailed, "Telegram refused to post in this chat")
+		reject("Telegram запретил отправку сообщения в этот чат.")
 		return 0, true
 	}
 	if err = s.store.MarkSendSent(bg, send.ID, int64(msgID), link.InviteLink); err != nil {

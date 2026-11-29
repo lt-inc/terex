@@ -16,6 +16,8 @@ const discoveryMigration = `
 ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS all_channels boolean NOT NULL DEFAULT true;
 ALTER TABLE news_collector.broadcast_chats ALTER COLUMN all_channels SET DEFAULT false;
 ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS subscription_moderator_id bigint NOT NULL DEFAULT 0;
+ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS blacklisted_at timestamptz;
+ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS blacklist_reason text NOT NULL DEFAULT '';
 ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS rules_url text NOT NULL DEFAULT '';
 ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS telegram_id bigint;
 CREATE UNIQUE INDEX IF NOT EXISTS news_broadcast_chats_telegram_id ON news_collector.broadcast_chats(telegram_id);
@@ -62,7 +64,7 @@ CREATE TABLE IF NOT EXISTS news_collector.chat_search_cooldowns(
 
 func (s *Store) CanSendBroadcast(ctx context.Context, id int64) (bool, error) {
 	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT r.status='running' AND s.status='sending' AND c.enabled AND a.status<>'revoked'
+	err := s.pool.QueryRow(ctx, `SELECT r.status='running' AND s.status='sending' AND c.enabled AND c.blacklisted_at IS NULL AND a.status<>'revoked'
  AND (r.channel_id IS NULL OR r.channel_id=a.channel_id)
  AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels
  WHERE chat_id=c.id AND channel_id=a.channel_id))
@@ -104,7 +106,7 @@ func (s *Store) ReserveSubscription(ctx context.Context, id, accountID, channelI
  subscription_reserved_at=CASE WHEN NOT $4 THEN now() END
  FROM news_collector.broadcast_runs r,news_collector.broadcast_chats c,news_collector.ad_posts a
  WHERE s.id=$1 AND s.status='sending' AND s.subscription_channel_id IS NULL
- AND r.id=s.run_id AND r.status='running' AND c.id=s.chat_id AND c.enabled AND c.subscription_moderator_id=$5
+ AND r.id=s.run_id AND r.status='running' AND c.id=s.chat_id AND c.enabled AND c.blacklisted_at IS NULL AND c.subscription_moderator_id=$5
  AND a.id=s.ad_post_id AND a.status<>'revoked' AND (r.channel_id IS NULL OR r.channel_id=a.channel_id)
  AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels WHERE chat_id=c.id AND channel_id=a.channel_id))`, id, channelID, accountID, already, moderator)
 	if err != nil {
@@ -124,7 +126,7 @@ func (s *Store) ReserveSubscriptionRetry(ctx context.Context, id, moderator int6
 	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET subscription_retried=true
  FROM news_collector.broadcast_runs r,news_collector.broadcast_chats c,news_collector.ad_posts a
  WHERE s.id=$1 AND s.status='sending' AND s.subscription_state='subscribed' AND NOT s.subscription_retried
- AND r.id=s.run_id AND r.status='running' AND c.id=s.chat_id AND c.enabled AND c.subscription_moderator_id=$2
+ AND r.id=s.run_id AND r.status='running' AND c.id=s.chat_id AND c.enabled AND c.blacklisted_at IS NULL AND c.subscription_moderator_id=$2
  AND a.id=s.ad_post_id AND a.status<>'revoked' AND (r.channel_id IS NULL OR r.channel_id=a.channel_id)
  AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels WHERE chat_id=c.id AND channel_id=a.channel_id))`, id, moderator)
 	return tag.RowsAffected() == 1, err
@@ -491,8 +493,9 @@ func (s *Store) ReviewFindings(ctx context.Context, sourceChannel int64, in Find
 			}
 			chatID, lookup := chatIDByRef(ctx, tx, ref, telegramID)
 			if errors.Is(lookup, pgx.ErrNoRows) {
-				lookup = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_chats(ref,title,note,enabled,all_channels,rules_url)
- SELECT $1,$2,$3,true,$4,$5 WHERE (SELECT count(*) FROM news_collector.broadcast_chats)<2000 RETURNING id`, ref, title, in.Rules, in.AllChannels, in.RulesURL).Scan(&chatID)
+				lookup = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_chats(ref,title,note,enabled,all_channels,rules_url,subscription_moderator_id)
+ SELECT $1,$2,$3,true,$4,$5,$6 WHERE (SELECT count(*) FROM news_collector.broadcast_chats)<2000 RETURNING id`,
+					ref, title, in.Rules, in.AllChannels, in.RulesURL, domain.DefaultBroadcastModeratorID).Scan(&chatID)
 				if errors.Is(lookup, pgx.ErrNoRows) {
 					return fmt.Errorf("%w: chat catalog is full", domain.ErrConflict)
 				}
