@@ -150,20 +150,14 @@ func main() {
 			fatal(log, "USERBOT_API_ID needs NEWS_SECRET_KEY: the account session is stored encrypted")
 		}
 		slots, err := strconv.Atoi(env("USERBOT_SLOTS", "3"))
-		if err != nil || slots < 1 || slots > 12 {
-			fatal(log, "USERBOT_SLOTS must be between 1 and 12")
+		if err != nil || slots < 1 {
+			fatal(log, "USERBOT_SLOTS must be a positive initial slot count")
 		}
-		for slot := 1; slot <= slots; slot++ {
-			bot := userbot.New(userbot.Config{
-				APIID: apiID, APIHash: os.Getenv("USERBOT_API_HASH"), Proxy: os.Getenv("USERBOT_PROXY"),
-				Storage: service.SessionStore{Store: store, Sealer: sealer, Slot: slot}, Log: log.With("slot", slot),
-			})
-			svc.WithUserbot(bot)
-			go bot.Run(ctx)
+		cfg := userbot.Config{APIID: apiID, APIHash: os.Getenv("USERBOT_API_HASH"), Proxy: os.Getenv("USERBOT_PROXY")}
+		if err := svc.StartUserbotPool(ctx, cfg, slots); err != nil {
+			fatal(log, "initialize userbot slots", "err", err)
 		}
 		go svc.RunBroadcast(ctx)
-	} else {
-		svc.WithUserbot(userbot.New(userbot.Config{}))
 	}
 
 	started := time.Now()

@@ -71,7 +71,7 @@ type Service struct {
 	lastHousekeeping time.Time
 	site             SiteConfig
 	defaultBot       string // TELEGRAM_BOT_TOKEN: the shared bot of every channel without its own token
-	userbots         []UserBot
+	userbots         userbotPool
 	chatSearch       discovery.Searcher
 }
 
