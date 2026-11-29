@@ -16,7 +16,6 @@ import (
 )
 
 const searchPhrases = 6
-const searchBudget = 12 // logical searches across all channels per UTC day
 const minSearchMembers = 100
 
 var searchLanguage = regexp.MustCompile(`^[a-z]{2,3}$`)
@@ -47,8 +46,7 @@ func (s *Service) SaveChatSearch(ctx context.Context, p postgres.SearchProfile) 
 	}
 	seen := map[string]bool{}
 	phrases := []string{}
-	for _, phrase := range p.Phrases {
-		phrase = strings.Join(strings.Fields(phrase), " ")
+	for _, phrase := range searchTerms(p.Phrases) {
 		if phrase == "" || seen[strings.ToLower(phrase)] {
 			continue
 		}
@@ -95,9 +93,18 @@ func (s *Service) RunChatSearch(ctx context.Context) {
 }
 
 func (s *Service) searchStep(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
 	defer cancel()
-	j, p, err := s.store.ClaimSearch(ctx, s.chatSearch.Name(), s.now())
+	provider := s.chatSearch.Name()
+	until, err := s.store.SearchCooldown(ctx, provider, s.now())
+	if err != nil {
+		s.log.Warn("could not check chat search cooldown", "err", err)
+		return
+	}
+	if !until.IsZero() {
+		return
+	}
+	j, p, err := s.store.ClaimSearch(ctx, provider, s.now())
 	if err != nil {
 		s.log.Warn("unable to claim chat search", "err", err)
 		return
@@ -108,30 +115,9 @@ func (s *Service) searchStep(ctx context.Context) {
 	var findings []postgres.Finding
 	var problem string
 	requests := 0
-	for _, phrase := range p.Phrases {
-		until, err := s.store.ReserveSearchRequest(ctx, j.Provider, s.now(), searchBudget)
-		if err != nil {
-			problem = "could not reserve search quota"
-			break
-		}
-		if !until.IsZero() {
-			problem = "Search limit reached. Available after " + until.UTC().Format(time.RFC3339)
-			break
-		}
-		requests++
-		found, err := s.chatSearch.Search(ctx, phrase, p.Language)
-		var limited *discovery.RateLimit
-		if errors.As(err, &limited) {
-			if persistErr := s.store.CooldownSearch(ctx, j.Provider, limited.Until); persistErr != nil {
-				s.log.Warn("unable to save chat search cooldown", "err", persistErr)
-			}
-			problem = "Search provider limit reached. Available after " + limited.Until.UTC().Format(time.RFC3339)
-			break
-		}
-		if err != nil {
-			problem = err.Error()
-			break
-		}
+	for _, phrase := range searchTerms(p.Phrases) {
+		found, calls, err := s.chatSearch.Search(ctx, phrase, p.Language)
+		requests += calls
 		for _, v := range found {
 			if v.Type != "group" || v.Members < minSearchMembers || !usernameRe.MatchString(strings.TrimPrefix(v.Username, "@")) {
 				continue
@@ -146,12 +132,49 @@ func (s *Service) searchStep(ctx context.Context) {
 			}
 			findings = append(findings, f)
 		}
+		var limited *discovery.RateLimit
+		if errors.As(err, &limited) {
+			if persistErr := s.store.CooldownSearch(ctx, j.Provider, limited.Until); persistErr != nil {
+				s.log.Warn("unable to save chat search cooldown", "err", persistErr)
+			}
+			problem = "Search provider limit reached. Available after " + limited.Until.UTC().Format(time.RFC3339)
+			break
+		}
+		if err != nil {
+			problem = err.Error()
+			break
+		}
 	}
 	save, done := context.WithTimeout(context.WithoutCancel(ctx), 7*time.Second)
 	defer done()
 	if err = s.store.FinishSearch(save, j.ID, requests, shortText(problem, 300), findings); err != nil {
 		s.log.Warn("unable to save chat search", "job", j.ID, "err", err)
 	}
+}
+
+// searchTerms accepts phrases, comma-separated keywords, and lists of hashtags.
+func searchTerms(values []string) []string {
+	var terms []string
+	for _, value := range values {
+		for _, phrase := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '\n' }) {
+			fields := strings.Fields(phrase)
+			if len(fields) == 0 {
+				continue
+			}
+			if slices.ContainsFunc(fields, func(field string) bool { return !strings.HasPrefix(field, "#") }) {
+				fields = []string{strings.Join(fields, " ")}
+			}
+			for _, field := range fields {
+				if strings.HasPrefix(field, "#") {
+					field = strings.Join(strings.Fields(strings.ReplaceAll(strings.TrimLeft(field, "#"), "_", " ")), " ")
+				}
+				if field != "" {
+					terms = append(terms, field)
+				}
+			}
+		}
+	}
+	return terms
 }
 
 func shortText(s string, n int) string {

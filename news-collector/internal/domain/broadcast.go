@@ -2,6 +2,9 @@ package domain
 
 import "time"
 
+const DefaultBroadcastModeratorID int64 = 6212219963 // @pr_gramapp
+const DefaultBroadcastCooldownHours = 3
+
 // Broadcast run statuses. A run is one "advertising pass": a set of adverts posted into a set of chats.
 const (
 	RunRunning   = "running"
@@ -22,49 +25,54 @@ const (
 // BroadcastChat is a chat the userbot posts adverts into. Keywords are words the chat's moderation
 // requires in a message: those missing from the advert are appended, so it is not deleted at once.
 type BroadcastChat struct {
-	ID            int64      `json:"id"`
-	Ref           string     `json:"ref"` // @name, t.me/name or a t.me/+invite link, as the userbot resolves it
-	Title         string     `json:"title"`
-	Keywords      []string   `json:"keywords"`
-	Note          string     `json:"note"`
-	RulesURL      string     `json:"rules_url"`
-	Enabled       bool       `json:"enabled"`
-	AllChannels   bool       `json:"all_channels"`
-	ChannelIDs    []int64    `json:"channel_ids"`
-	ModeratorID   int64      `json:"subscription_moderator_id"` // zero disables subscription handling
-	CooldownHours int        `json:"cooldown_hours"`            // minimum pause between two adverts in this chat
-	JoinedAt      *time.Time `json:"joined_at"`
-	LastError     string     `json:"last_error"`
-	Sent          int        `json:"sent"`
-	Survived      int        `json:"survived"` // sent adverts still in the chat at the last check
-	Deleted       int        `json:"deleted"`  // sent adverts that were removed
-	Joins         int        `json:"joins"`    // people who joined our channel through this chat's links
-	LastSentAt    *time.Time `json:"last_sent_at"`
-	CreatedAt     time.Time  `json:"created_at"`
+	ID              int64      `json:"id"`
+	Ref             string     `json:"ref"` // @name, t.me/name or a t.me/+invite link, as the userbot resolves it
+	Title           string     `json:"title"`
+	Keywords        []string   `json:"keywords"`
+	Note            string     `json:"note"`
+	RulesURL        string     `json:"rules_url"`
+	Enabled         bool       `json:"enabled"`
+	AllChannels     bool       `json:"all_channels"`
+	ChannelIDs      []int64    `json:"channel_ids"`
+	ModeratorID     int64      `json:"subscription_moderator_id"` // zero disables subscription handling
+	BlacklistedAt   *time.Time `json:"blacklisted_at"`
+	BlacklistReason string     `json:"blacklist_reason"`
+	CooldownHours   int        `json:"cooldown_hours"` // minimum pause between two adverts in this chat
+	JoinedAt        *time.Time `json:"joined_at"`
+	LastError       string     `json:"last_error"`
+	Sent            int        `json:"sent"`
+	Survived        int        `json:"survived"` // sent adverts still in the chat at the last check
+	Deleted         int        `json:"deleted"`  // sent adverts that were removed
+	Joins           int        `json:"joins"`    // people who joined our channel through this chat's links
+	LastSentAt      *time.Time `json:"last_sent_at"`
+	CreatedAt       time.Time  `json:"created_at"`
 }
 
 // BroadcastRun is an advertising pass.
 type BroadcastRun struct {
-	ID         int64      `json:"id"`
-	ChannelID  *int64     `json:"channel_id"` // legacy runs can contain ads from multiple channels
-	Name       string     `json:"name"`
-	Status     string     `json:"status"`
-	DelayMin   int        `json:"delay_min"` // seconds between two sends
-	DelayMax   int        `json:"delay_max"`
-	NextAt     *time.Time `json:"next_at"`
-	StartedAt  *time.Time `json:"started_at"`
-	FinishedAt *time.Time `json:"finished_at"`
-	CreatedAt  time.Time  `json:"created_at"`
-	Ads        []RunAd    `json:"ads"`
-	Total      int        `json:"total"`
-	Queued     int        `json:"queued"`
-	Sent       int        `json:"sent"`
-	Failed     int        `json:"failed"`
-	Skipped    int        `json:"skipped"`
-	Survived   int        `json:"survived"`
-	Deleted    int        `json:"deleted"`
-	Joins      int        `json:"joins"`
-	Active     int        `json:"active"` // of the joins, still subscribed
+	ID             int64      `json:"id"`
+	ChannelID      *int64     `json:"channel_id"` // legacy runs can contain ads from multiple channels
+	RepeatHours    int        `json:"repeat_hours"`
+	RepeatAt       *time.Time `json:"repeat_at"`
+	RepeatParentID *int64     `json:"repeat_parent_id"`
+	Name           string     `json:"name"`
+	Status         string     `json:"status"`
+	DelayMin       int        `json:"delay_min"` // seconds between two sends
+	DelayMax       int        `json:"delay_max"`
+	NextAt         *time.Time `json:"next_at"`
+	StartedAt      *time.Time `json:"started_at"`
+	FinishedAt     *time.Time `json:"finished_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	Ads            []RunAd    `json:"ads"`
+	Total          int        `json:"total"`
+	Queued         int        `json:"queued"`
+	Sent           int        `json:"sent"`
+	Failed         int        `json:"failed"`
+	Skipped        int        `json:"skipped"`
+	Survived       int        `json:"survived"`
+	Deleted        int        `json:"deleted"`
+	Joins          int        `json:"joins"`
+	Active         int        `json:"active"` // of the joins, still subscribed
 }
 
 // RunAd is an advert taking part in a run, with the channel it promotes.
@@ -96,6 +104,7 @@ type BroadcastSend struct {
 	SubscriptionNote      string     `json:"subscription_note"`
 	SubscriptionRetried   bool       `json:"subscription_retried"`
 	Uncertain             bool       `json:"uncertain"`
+	UserbotID             *int64     `json:"userbot_id"`
 	Survived              *bool      `json:"survived"`
 	Checks                int        `json:"checks"`
 	CheckedAt             *time.Time `json:"checked_at"`
@@ -105,7 +114,7 @@ type BroadcastSend struct {
 }
 
 func (c BroadcastChat) Eligible(channelID int64) bool {
-	if !c.Enabled {
+	if !c.Enabled || c.BlacklistedAt != nil {
 		return false
 	}
 	if c.AllChannels {

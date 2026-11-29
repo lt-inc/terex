@@ -13,13 +13,15 @@ import type {
 const base = "/news/broadcast";
 const json = (method: string, data: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
-export const fetchUserbot = (signal?: AbortSignal) => request<UserbotStatus>(`${base}/userbot`, { signal });
-export const userbotLogin = (phone: string) => request<UserbotStatus>(`${base}/userbot/login`, json("POST", { phone }));
-export const userbotCode = (code: string) => request<UserbotStatus>(`${base}/userbot/code`, json("POST", { code }));
-export const userbotPassword = (password: string) => request<UserbotStatus>(`${base}/userbot/password`, json("POST", { password }));
-export const userbotLogout = () => request<UserbotStatus>(`${base}/userbot/logout`, json("POST", {}));
+export const fetchUserbot = (signal?: AbortSignal, slot = 1) => request<UserbotStatus>(`${base}/userbot?slot=${slot}`, { signal });
+export const userbotLogin = (phone: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/login?slot=${slot}`, json("POST", { phone }));
+export const userbotCode = (code: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/code?slot=${slot}`, json("POST", { code }));
+export const userbotPassword = (password: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/password?slot=${slot}`, json("POST", { password }));
+export const userbotLogout = (slot = 1) => request<UserbotStatus>(`${base}/userbot/logout?slot=${slot}`, json("POST", {}));
 
 export const fetchBroadcastChats = (signal?: AbortSignal) => request<BroadcastChat[]>(`${base}/chats`, { signal });
+export const fetchBlacklistedChats = () => request<BroadcastChat[]>(`${base}/chats?blacklisted=1`);
+export const restoreBroadcastChat = (id: number) => request<{ ok: boolean }>(`${base}/chats/${id}/restore`, { method: "POST" });
 export const createBroadcastChat = (chat: Partial<BroadcastChat>) => request<BroadcastChat>(`${base}/chats`, json("POST", chat));
 export const updateBroadcastChat = (id: number, patch: Partial<BroadcastChat>) => request<BroadcastChat>(`${base}/chats/${id}`, json("PATCH", patch));
 export const deleteBroadcastChat = (id: number) => request<{ ok: boolean }>(`${base}/chats/${id}`, { method: "DELETE" });
@@ -47,7 +49,7 @@ export const toggleID = (ids: number[], id: number) => ids.includes(id) ? ids.fi
 export const fetchBroadcastRuns = (signal?: AbortSignal) => request<BroadcastRun[]>(`${base}/runs`, { signal });
 export const fetchBroadcastRun = (id: number, signal?: AbortSignal) => request<BroadcastRunDetail>(`${base}/runs/${id}`, { signal });
 export const createBroadcastRun = (input: BroadcastRunInput) => request<BroadcastRun>(`${base}/runs`, json("POST", input));
-export const controlBroadcastRun = (id: number, action: "pause" | "resume" | "cancel" | "retry") =>
+export const controlBroadcastRun = (id: number, action: "pause" | "resume" | "cancel" | "retry" | "stop-repeat") =>
   request<BroadcastRun>(`${base}/runs/${id}/${action}`, json("POST", {}));
 
 // ---- display helpers ----

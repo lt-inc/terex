@@ -32,6 +32,7 @@ export default function RunsPage() {
   const [delayMin, setDelayMin] = useState(45);
   const [delayMax, setDelayMax] = useState(120);
   const [paused, setPaused] = useState(false);
+  const [repeatHours, setRepeatHours] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -70,6 +71,7 @@ export default function RunsPage() {
     setDelayMin(copy?.delay_min ?? 45);
     setDelayMax(copy?.delay_max ?? 120);
     setPaused(true);
+    setRepeatHours(0);
     setError("");
     setCreating(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -79,7 +81,7 @@ export default function RunsPage() {
     setBusy(true);
     setError("");
     try {
-      const run = await createBroadcastRun({ name, channel_id: channel, ad_ids: adIDs, chat_ids: chatIDs, delay_min: delayMin, delay_max: delayMax, paused });
+      const run = await createBroadcastRun({ name, channel_id: channel, ad_ids: adIDs, chat_ids: chatIDs, delay_min: delayMin, delay_max: delayMax, paused, repeat_hours: repeatHours });
       router.push(`/admin/news/ads/runs/${run.id}`);
     } catch (e) {
       setError(msg(e));
@@ -93,7 +95,7 @@ export default function RunsPage() {
       <NewsNav />
       <AdsNav />
       {(error || loadError) && <p role="alert" className="text-sm text-red-400">{error || loadError}</p>}
-      {bot && bot.state !== "ready" && (
+      {bot && (bot.ready_count ?? Number(bot.state === "ready")) === 0 && (
         <p role="alert" className="rounded-lg border border-amber-600/50 bg-amber-500/10 p-3 text-sm text-amber-300">
           Юзербот не вошёл в аккаунт — проход создаст очередь, но отправлять начнёт только после входа. <Link href="/admin/news/ads/userbot" className="underline">Открыть</Link>
         </p>
@@ -177,11 +179,18 @@ export default function RunsPage() {
             <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
             Создать на паузе (запустить вручную)
           </label>
+          <label className="flex flex-col gap-1 text-sm">
+            Повторять проход каждые N часов
+            <input type="number" min={0} max={720} value={repeatHours} className={input}
+              onChange={(e) => setRepeatHours(Number(e.target.value))} />
+            <span className="text-xs text-slate-400">От 3 часов. Будут использованы выбранные объявления и доступные адресаты. 0 отключает повтор.</span>
+          </label>
           <div className="flex items-center gap-3">
             <button
               type="button"
               className="rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500 disabled:opacity-40"
-              disabled={busy || stale || !!loadError || adIDs.length === 0 || target === 0 || delayMin < 5 || delayMax < delayMin}
+              disabled={busy || stale || !!loadError || adIDs.length === 0 || target === 0 || delayMin < 5 || delayMax < delayMin ||
+                !Number.isInteger(repeatHours) || (repeatHours !== 0 && (repeatHours < 3 || repeatHours > 720))}
               onClick={() => void create()}
             >
               {paused ? "Создать" : "Запустить"} · {target} чат.

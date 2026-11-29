@@ -54,7 +54,6 @@ func TestBroadcastDiscovery(t *testing.T) {
 		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.broadcast_chats WHERE ref=ANY($1::text[])`, []string{ref, ref + "_group"})
 		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.channels WHERE id=ANY($1::bigint[])`, []int64{first, second})
 		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.chat_search_targets WHERE ref=ANY($1::text[])`, []string{ref, ref + "_group", ref + "_smaller"})
-		_, _ = s.pool.Exec(ctx, `DELETE FROM news_collector.chat_search_budget WHERE provider=$1`, ref)
 	})
 	now := time.Now().UTC()
 	_, err = s.SaveSearchProfile(ctx, SearchProfile{ChannelID: first, Phrases: []string{"нейросети"}, Language: "ru", IntervalDays: 7, Enabled: true})
@@ -71,15 +70,16 @@ func TestBroadcastDiscovery(t *testing.T) {
 	if idle.ID != 0 {
 		t.Fatal("the same profile cannot run two concurrent jobs")
 	}
-	until, err := s.ReserveSearchRequest(ctx, ref, now, 1)
+	until, err := s.SearchCooldown(ctx, ref, now)
 	must(err)
 	if !until.IsZero() {
-		t.Fatal("the first request must be reserved")
+		t.Fatal("search should start without a provider cooldown")
 	}
-	until, err = s.ReserveSearchRequest(ctx, ref, now, 1)
+	must(s.CooldownSearch(ctx, ref, now.Add(time.Hour)))
+	until, err = s.SearchCooldown(ctx, ref, now)
 	must(err)
 	if !until.After(now) {
-		t.Fatal("the budget must hold the remaining requests")
+		t.Fatal("the provider cooldown must be respected")
 	}
 	large, small := int64(850), int64(100)
 	smaller := Finding{Ref: ref + "_smaller", ChannelID: first, Source: ref, Phrases: []string{"нейросети"}, FoundAt: now, MemberCount: &small}
@@ -121,6 +121,9 @@ func TestBroadcastDiscovery(t *testing.T) {
 	}
 	if recipient.AllChannels || !recipient.Eligible(first) || !recipient.Eligible(second) || recipient.Eligible(0) {
 		t.Fatalf("approval must enable just the chosen channels, including after restart: %+v", recipient)
+	}
+	if recipient.ModeratorID != domain.DefaultBroadcastModeratorID {
+		t.Fatalf("newly approved chat moderator = %d", recipient.ModeratorID)
 	}
 	job, _, err = s.ClaimSearch(ctx, ref, now.AddDate(0, 0, 8))
 	must(err)
@@ -167,12 +170,12 @@ func TestBroadcastLifecycle(t *testing.T) {
 		t.Fatalf("keywords not stored: %+v %+v", c1.Keywords, c2.Keywords)
 	}
 
-	runID, err := s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "pass", ChannelID: &chID, Status: domain.RunRunning, DelayMin: 5, DelayMax: 10},
+	runID, err := s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "pass", ChannelID: &chID, Status: domain.RunRunning, DelayMin: 5, DelayMax: 10, RepeatHours: 3},
 		[]SendPlan{{c1.ID, adID}, {c2.ID, adID}})
 	must(err)
 
 	now := time.Now()
-	send, run, ok, err := s.ClaimBroadcastSend(ctx, now)
+	send, run, ok, err := s.ClaimBroadcastSend(ctx, now, 1000)
 	must(err)
 	if !ok || send.ChatID != c1.ID || send.Status != domain.SendSending || run.ID != runID || run.Queued != 2 {
 		t.Fatalf("claim: ok=%v send=%+v run=%+v", ok, send, run)
@@ -200,13 +203,24 @@ func TestBroadcastLifecycle(t *testing.T) {
 	must(s.SetSendLink(ctx, send.ID, "https://t.me/+SEND1"))
 	must(s.MarkSendSent(ctx, send.ID, 77, "https://t.me/+SEND1"))
 	must(s.SetBroadcastRunNext(ctx, runID, now.Add(time.Hour)))
-	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now); err != nil || ok {
+	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now, 1000); err != nil || ok {
 		t.Fatalf("the pause must hold the next send back: ok=%v err=%v", ok, err)
 	}
-	_, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(2*time.Hour))
+	must(s.DelayUserbot(ctx, 1000, now.Add(3*time.Hour)))
+	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(2*time.Hour), 1000); err != nil || ok {
+		t.Fatalf("the delayed userbot must wait: ok=%v err=%v", ok, err)
+	}
+	second, _, ok, err := s.ClaimBroadcastSend(ctx, now.Add(2*time.Hour), 1001)
 	must(err)
-	if !ok {
-		t.Fatal("the second send must be claimable after the pause")
+	if !ok || second.UserbotID == nil || *second.UserbotID != 1001 {
+		t.Fatal("the second send must be assigned to the other account")
+	}
+	must(s.RequeueSend(ctx, second.ID, "Telegram requested a delay"))
+	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(4*time.Hour), 1000); err != nil || ok {
+		t.Fatalf("the other account cannot take over a retry: ok=%v err=%v", ok, err)
+	}
+	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(4*time.Hour), 1001); err != nil || !ok {
+		t.Fatalf("the same account can retry: ok=%v err=%v", ok, err)
 	}
 
 	// joins through the send's link count for the send, the chat, the run and the advert
@@ -235,18 +249,18 @@ func TestBroadcastLifecycle(t *testing.T) {
 	must(err)
 
 	// the "was it deleted" checks: first after 90 s, second after an hour
-	due, err := s.SendsToCheck(ctx, time.Second, time.Hour, 10)
+	due, err := s.SendsToCheck(ctx, time.Second, time.Hour, 10, []int64{1000}, false)
 	must(err)
 	if len(due) != 0 {
 		t.Fatalf("nothing is due yet, got %d", len(due))
 	}
 	_, err = s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET sent_at=now()-interval '2 minutes' WHERE id=$1`, send.ID)
 	must(err)
-	if due, err = s.SendsToCheck(ctx, 90*time.Second, time.Hour, 10); err != nil || len(due) != 1 {
+	if due, err = s.SendsToCheck(ctx, 90*time.Second, time.Hour, 10, []int64{1000}, false); err != nil || len(due) != 1 {
 		t.Fatalf("one check due: %d %v", len(due), err)
 	}
 	must(s.SaveSendCheck(ctx, send.ID, false))
-	if due, err = s.SendsToCheck(ctx, 90*time.Second, time.Hour, 10); err != nil || len(due) != 0 {
+	if due, err = s.SendsToCheck(ctx, 90*time.Second, time.Hour, 10, []int64{1000}, false); err != nil || len(due) != 0 {
 		t.Fatalf("a deleted advert is not checked again: %d %v", len(due), err)
 	}
 
@@ -267,7 +281,20 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 
 	// finishing, failing, retrying
-	must(s.MarkSendEnded(ctx, sends[1].ID, domain.SendFailed, "boom"))
+	must(s.BlacklistRejectedSend(ctx, sends[1].ID, "Telegram refused to write"))
+	excluded, err := s.BroadcastChat(ctx, c2.ID)
+	must(err)
+	if excluded.BlacklistedAt == nil || excluded.Eligible(chID) || excluded.BlacklistReason == "" {
+		t.Fatalf("Telegram rejection must exclude the chat: %+v", excluded)
+	}
+	if n, err := s.RetryBroadcastSends(ctx, runID); err != nil || n != 0 {
+		t.Fatalf("a blacklisted chat must not be retried: %d %v", n, err)
+	}
+	if _, err = s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "blocked", ChannelID: &chID, Status: domain.RunPaused, DelayMin: 5, DelayMax: 10},
+		[]SendPlan{{c2.ID, adID}}); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("a blacklisted chat must not be a recipient: %v", err)
+	}
+	must(s.RestoreBlacklistedChat(ctx, c2.ID))
 	if done, err := s.FinishRunIfDone(ctx, runID); err != nil || !done {
 		t.Fatalf("finish: %v %v", done, err)
 	}
@@ -277,6 +304,30 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if n, err := s.RecoverBroadcastSends(ctx); err != nil || n != 0 {
 		t.Fatalf("recover: %d %v", n, err)
 	}
+	must(s.SetBroadcastRunStatus(ctx, runID, domain.RunRunning))
+	must(s.MarkSendEnded(ctx, second.ID, domain.SendFailed, "retry finished"))
+	if done, err := s.FinishRunIfDone(ctx, runID); err != nil || !done {
+		t.Fatalf("finish after retry: %v %v", done, err)
+	}
+	at := now.Add(4 * time.Hour)
+	must(s.QueueRepeatedBroadcast(ctx, at))
+	must(s.QueueRepeatedBroadcast(ctx, at))
+	runs, err = s.BroadcastRuns(ctx, 10)
+	must(err)
+	if len(runs) != 2 || runs[0].RepeatParentID == nil || *runs[0].RepeatParentID != runID || runs[0].Total != 1 {
+		t.Fatalf("expected one repeat for the chat outside cooldown: %+v", runs)
+	}
+	repeated, err := s.BroadcastSends(ctx, runs[0].ID)
+	must(err)
+	if len(repeated) != 1 || repeated[0].ChatID != c2.ID || repeated[0].UserbotID != nil {
+		t.Fatalf("incorrect repeated recipient: %+v", repeated)
+	}
+	must(s.StopBroadcastRepeat(ctx, runID))
+	got, err = s.BroadcastRun(ctx, runID)
+	must(err)
+	if got.RepeatAt != nil || got.RepeatHours != 0 {
+		t.Fatalf("repeat remains active: %+v", got)
+	}
 
 	// An existing chat remains bound to its history.
 	must(s.MarkChatJoined(ctx, c2.ID, "Chat Two", 3000000001))
@@ -285,13 +336,17 @@ func TestBroadcastLifecycle(t *testing.T) {
 		t.Fatalf("replacing a chat must retain its history: %v", err)
 	}
 
-	must(s.SaveUserbotSession(ctx, []byte("sealed")))
-	must(s.SaveUserbotSession(ctx, []byte("sealed2")))
-	if data, err := s.UserbotSession(ctx); err != nil || string(data) != "sealed2" {
+	must(s.SaveUserbotSession(ctx, 1, []byte("sealed")))
+	must(s.SaveUserbotSession(ctx, 1, []byte("sealed2")))
+	must(s.SaveUserbotSession(ctx, 2, []byte("another account")))
+	if data, err := s.UserbotSession(ctx, 1); err != nil || string(data) != "sealed2" {
 		t.Fatalf("session: %q %v", data, err)
 	}
-	must(s.DeleteUserbotSession(ctx))
-	if _, err := s.UserbotSession(ctx); err == nil {
+	must(s.DeleteUserbotSession(ctx, 1))
+	if data, err := s.UserbotSession(ctx, 2); err != nil || string(data) != "another account" {
+		t.Fatalf("second session was changed: %q %v", data, err)
+	}
+	if _, err := s.UserbotSession(ctx, 1); err == nil {
 		t.Fatal("the session must be gone")
 	}
 	if err = s.DeleteBroadcastChat(ctx, c1.ID); !errors.Is(err, domain.ErrConflict) {

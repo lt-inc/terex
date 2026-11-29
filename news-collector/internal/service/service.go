@@ -70,8 +70,8 @@ type Service struct {
 	lastTickErr      string
 	lastHousekeeping time.Time
 	site             SiteConfig
-	defaultBot       string  // TELEGRAM_BOT_TOKEN: the shared bot of every channel without its own token
-	bot              UserBot // the user account that posts adverts into chats (nil = broadcast off)
+	defaultBot       string // TELEGRAM_BOT_TOKEN: the shared bot of every channel without its own token
+	userbots         []UserBot
 	chatSearch       discovery.Searcher
 }
 

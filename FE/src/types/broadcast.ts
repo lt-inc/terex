@@ -3,6 +3,8 @@
 export type UserbotState = "disabled" | "connecting" | "need_login" | "code_sent" | "need_password" | "ready";
 
 export interface UserbotStatus {
+  slots?: number;
+  ready_count?: number;
   state: UserbotState;
   phone?: string;
   username?: string;
@@ -22,6 +24,8 @@ export interface BroadcastChat {
   all_channels: boolean;
   channel_ids: number[];
   subscription_moderator_id: number;
+  blacklisted_at: string | null;
+  blacklist_reason: string;
   cooldown_hours: number;
   joined_at: string | null;
   last_error: string;
@@ -46,6 +50,9 @@ export interface BroadcastRunAd {
 }
 
 export interface BroadcastRun {
+  repeat_hours?: number;
+  repeat_at?: string | null;
+  repeat_parent_id?: number | null;
   id: number;
   channel_id: number | null;
   name: string;
@@ -69,6 +76,7 @@ export interface BroadcastRun {
 }
 
 export interface BroadcastSend {
+  userbot_id?: number | null;
   id: number;
   run_id: number;
   chat_id: number;
@@ -99,6 +107,7 @@ export interface BroadcastRunDetail extends BroadcastRun {
 }
 
 export interface BroadcastRunInput {
+  repeat_hours?: number;
   name: string;
   channel_id: number;
   ad_ids: number[];

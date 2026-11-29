@@ -30,17 +30,26 @@ func registerBroadcast(api *http.ServeMux, a *API) {
 	api.HandleFunc("POST /api/broadcast/search/{id}/review", a.reviewChatFindings)
 	api.HandleFunc("PATCH /api/broadcast/chats/{id}", a.saveBroadcastChat)
 	api.HandleFunc("DELETE /api/broadcast/chats/{id}", a.deleteBroadcastChat)
+	api.HandleFunc("POST /api/broadcast/chats/{id}/restore", a.restoreBroadcastChat)
 
 	api.HandleFunc("GET /api/broadcast/runs", a.listBroadcastRuns)
 	api.HandleFunc("POST /api/broadcast/runs", a.createBroadcastRun)
 	api.HandleFunc("GET /api/broadcast/runs/{id}", a.getBroadcastRun)
-	for _, action := range []string{"pause", "resume", "cancel", "retry"} {
+	for _, action := range []string{"pause", "resume", "cancel", "retry", "stop-repeat"} {
 		api.HandleFunc("POST /api/broadcast/runs/{id}/"+action, a.controlBroadcastRun(action))
 	}
 }
 
-func (a *API) userbotStatus(w http.ResponseWriter, _ *http.Request) {
-	write(w, 200, a.Svc.UserbotStatus())
+func userbotSlot(r *http.Request) int {
+	if raw := r.URL.Query().Get("slot"); raw != "" {
+		slot, _ := strconv.Atoi(raw)
+		return slot
+	}
+	return 1
+}
+
+func (a *API) userbotStatus(w http.ResponseWriter, r *http.Request) {
+	write(w, 200, a.Svc.UserbotStatus(userbotSlot(r)))
 }
 
 func (a *API) userbotLogin(w http.ResponseWriter, r *http.Request) {
@@ -51,11 +60,11 @@ func (a *API) userbotLogin(w http.ResponseWriter, r *http.Request) {
 		a.badBody(w, err)
 		return
 	}
-	if err := a.Svc.UserbotStartLogin(r.Context(), in.Phone); err != nil {
+	if err := a.Svc.UserbotStartLogin(r.Context(), userbotSlot(r), in.Phone); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	write(w, 200, a.Svc.UserbotStatus())
+	write(w, 200, a.Svc.UserbotStatus(userbotSlot(r)))
 }
 
 func (a *API) userbotCode(w http.ResponseWriter, r *http.Request) {
@@ -66,11 +75,11 @@ func (a *API) userbotCode(w http.ResponseWriter, r *http.Request) {
 		a.badBody(w, errors.New("enter the code"))
 		return
 	}
-	if err := a.Svc.UserbotSubmitCode(r.Context(), in.Code); err != nil {
+	if err := a.Svc.UserbotSubmitCode(r.Context(), userbotSlot(r), in.Code); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	write(w, 200, a.Svc.UserbotStatus())
+	write(w, 200, a.Svc.UserbotStatus(userbotSlot(r)))
 }
 
 func (a *API) userbotPassword(w http.ResponseWriter, r *http.Request) {
@@ -81,25 +90,25 @@ func (a *API) userbotPassword(w http.ResponseWriter, r *http.Request) {
 		a.badBody(w, errors.New("enter the password"))
 		return
 	}
-	if err := a.Svc.UserbotSubmitPassword(r.Context(), in.Password); err != nil {
+	if err := a.Svc.UserbotSubmitPassword(r.Context(), userbotSlot(r), in.Password); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	write(w, 200, a.Svc.UserbotStatus())
+	write(w, 200, a.Svc.UserbotStatus(userbotSlot(r)))
 }
 
 func (a *API) userbotLogout(w http.ResponseWriter, r *http.Request) {
-	if err := a.Svc.UserbotLogout(r.Context()); err != nil {
+	if err := a.Svc.UserbotLogout(r.Context(), userbotSlot(r)); err != nil {
 		a.fail(w, r, err)
 		return
 	}
-	write(w, 200, a.Svc.UserbotStatus())
+	write(w, 200, a.Svc.UserbotStatus(userbotSlot(r)))
 }
 
 // ---- chats ----
 
 func (a *API) listBroadcastChats(w http.ResponseWriter, r *http.Request) {
-	out, err := a.Svc.ListBroadcastChats(r.Context())
+	out, err := a.Svc.ListBroadcastChats(r.Context(), r.URL.Query().Get("blacklisted") == "1")
 	if err != nil {
 		a.fail(w, r, err)
 		return
@@ -108,7 +117,7 @@ func (a *API) listBroadcastChats(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) saveBroadcastChat(w http.ResponseWriter, r *http.Request) {
-	c := domain.BroadcastChat{Enabled: true, CooldownHours: 24}
+	c := domain.BroadcastChat{Enabled: true, CooldownHours: domain.DefaultBroadcastCooldownHours, ModeratorID: domain.DefaultBroadcastModeratorID}
 	code := 201
 	if r.Method == http.MethodPatch {
 		n, ok := id(r)
@@ -116,7 +125,7 @@ func (a *API) saveBroadcastChat(w http.ResponseWriter, r *http.Request) {
 			notFound(w)
 			return
 		}
-		cur, err := a.Svc.ListBroadcastChats(r.Context())
+		cur, err := a.Svc.ListBroadcastChats(r.Context(), false)
 		if err != nil {
 			a.fail(w, r, err)
 			return
@@ -148,6 +157,19 @@ func (a *API) saveBroadcastChat(w http.ResponseWriter, r *http.Request) {
 	write(w, code, out)
 }
 
+func (a *API) restoreBroadcastChat(w http.ResponseWriter, r *http.Request) {
+	n, ok := id(r)
+	if !ok {
+		notFound(w)
+		return
+	}
+	if err := a.Svc.RestoreBlacklistedChat(r.Context(), n); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, map[string]bool{"ok": true})
+}
+
 func (a *API) importBroadcastChats(w http.ResponseWriter, r *http.Request) {
 	in := struct {
 		Text          string   `json:"text"`
@@ -160,7 +182,7 @@ func (a *API) importBroadcastChats(w http.ResponseWriter, r *http.Request) {
 		a.badBody(w, err)
 		return
 	}
-	cooldown := 24
+	cooldown := domain.DefaultBroadcastCooldownHours
 	if in.CooldownHours != nil {
 		cooldown = *in.CooldownHours
 	}

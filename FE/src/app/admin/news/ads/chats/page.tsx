@@ -4,7 +4,7 @@ import NewsNav from "@/components/news/NewsNav";
 import AdsNav from "@/components/news/AdsNav";
 import ConfirmAction from "@/components/ui/ConfirmAction";
 import { relativeTime } from "@/lib/news-flow";
-import { bulkBroadcastChats, chatLink, chatMatches, deleteBroadcastChat, fetchBroadcastChats, importBroadcastChats, keywordsFromText, toggleID, updateBroadcastChat } from "@/lib/news-broadcast";
+import { bulkBroadcastChats, chatLink, chatMatches, deleteBroadcastChat, fetchBlacklistedChats, fetchBroadcastChats, importBroadcastChats, keywordsFromText, restoreBroadcastChat, toggleID, updateBroadcastChat } from "@/lib/news-broadcast";
 import { fetchNewsChannels } from "@/lib/news";
 import type { BroadcastChat } from "@/types/broadcast";
 import type { NewsChannel } from "@/types/news";
@@ -17,6 +17,8 @@ type Draft = Pick<BroadcastChat, "id" | "ref" | "note" | "rules_url" | "cooldown
 
 export default function BroadcastChatsPage() {
   const [chats, setChats] = useState<BroadcastChat[]>([]);
+  const [blacklisted, setBlacklisted] = useState<BroadcastChat[]>([]);
+  const [showBlacklist, setShowBlacklist] = useState(false);
   const [channels, setChannels] = useState<NewsChannel[]>([]);
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("");
@@ -27,7 +29,7 @@ export default function BroadcastChatsPage() {
   const [importScope, setImportScope] = useState("");
   const [text, setText] = useState("");
   const [kw, setKw] = useState("");
-  const [cooldown, setCooldown] = useState(24);
+  const [cooldown, setCooldown] = useState(3);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [remove, setRemove] = useState<BroadcastChat | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,8 +38,9 @@ export default function BroadcastChatsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [rows, managed] = await Promise.all([fetchBroadcastChats(), fetchNewsChannels()]);
+      const [rows, excluded, managed] = await Promise.all([fetchBroadcastChats(), fetchBlacklistedChats(), fetchNewsChannels()]);
       setChats(rows ?? []);
+      setBlacklisted((excluded ?? []).filter((chat) => chat.blacklisted_at));
       setChannels(managed ?? []);
       setError("");
     } catch (e) {
@@ -81,11 +84,40 @@ export default function BroadcastChatsPage() {
     });
   }
 
+  if (showBlacklist) return (
+    <div className="flex flex-col gap-5 p-4 sm:p-6">
+      <h1 className="text-xl font-semibold">Чёрный список чатов</h1>
+      <NewsNav />
+      <AdsNav />
+      <button type="button" className={`${button} self-start`} disabled={busy} onClick={() => setShowBlacklist(false)}>К списку чатов</button>
+      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
+      {notice && <p role="status" className="text-sm text-emerald-400">{notice}</p>}
+      {blacklisted.length === 0 && <p className="text-sm text-slate-400">Чёрный список пуст.</p>}
+      <ul className="divide-y divide-slate-700">
+        {blacklisted.map((chat) => (
+          <li key={chat.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+            <div className="text-sm">
+              <a href={chatLink(chat.ref)} target="_blank" rel="noreferrer" className="text-sky-300 underline">{chat.title || chat.ref}</a>
+              <p className="text-slate-400">{chat.blacklist_reason}{chat.blacklisted_at && ` · ${relativeTime(chat.blacklisted_at)}`}</p>
+            </div>
+            <button type="button" className={button} disabled={busy} onClick={() => void run(async () => {
+              await restoreBroadcastChat(chat.id);
+              return "Чат возвращён в общий список.";
+            })}>Вернуть в список</button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-5 p-4 sm:p-6">
       <h1 className="text-xl font-semibold">Чаты для рассылки</h1>
       <NewsNav />
       <AdsNav />
+      <button type="button" className={`${button} self-start`} disabled={busy} onClick={() => setShowBlacklist(true)}>
+        Чёрный список{blacklisted.length > 0 && ` · ${blacklisted.length}`}
+      </button>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       {notice && <p role="status" className="text-sm text-emerald-400">{notice}</p>}
 

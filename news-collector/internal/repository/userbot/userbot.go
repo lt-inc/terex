@@ -51,12 +51,14 @@ func (e *FloodError) Error() string { return fmt.Sprintf("flood wait %s", e.Wait
 
 // Status is what the panel shows about the account.
 type Status struct {
-	State     string `json:"state"`
-	Phone     string `json:"phone,omitempty"`
-	Username  string `json:"username,omitempty"`
-	Name      string `json:"name,omitempty"`
-	UserID    int64  `json:"user_id,omitempty"`
-	LastError string `json:"last_error,omitempty"`
+	Slots      int    `json:"slots"`
+	ReadyCount int    `json:"ready_count"`
+	State      string `json:"state"`
+	Phone      string `json:"phone,omitempty"`
+	Username   string `json:"username,omitempty"`
+	Name       string `json:"name,omitempty"`
+	UserID     int64  `json:"user_id,omitempty"`
+	LastError  string `json:"last_error,omitempty"`
 }
 
 // Chat is a resolved destination.
