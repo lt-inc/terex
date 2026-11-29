@@ -51,14 +51,15 @@ func (e *FloodError) Error() string { return fmt.Sprintf("flood wait %s", e.Wait
 
 // Status is what the panel shows about the account.
 type Status struct {
-	Slots      int    `json:"slots"`
-	ReadyCount int    `json:"ready_count"`
-	State      string `json:"state"`
-	Phone      string `json:"phone,omitempty"`
-	Username   string `json:"username,omitempty"`
-	Name       string `json:"name,omitempty"`
-	UserID     int64  `json:"user_id,omitempty"`
-	LastError  string `json:"last_error,omitempty"`
+	Slots        int    `json:"slots"`
+	ReadyCount   int    `json:"ready_count"`
+	State        string `json:"state"`
+	Phone        string `json:"phone,omitempty"`
+	Username     string `json:"username,omitempty"`
+	Name         string `json:"name,omitempty"`
+	UserID       int64  `json:"user_id,omitempty"`
+	LastError    string `json:"last_error,omitempty"`
+	CodeDelivery string `json:"code_delivery,omitempty"`
 }
 
 // Chat is a resolved destination.
@@ -88,15 +89,16 @@ type Manager struct {
 	cfg Config
 	log *slog.Logger
 
-	mu        sync.Mutex
-	h         *handle
-	state     string
-	phone     string
-	codeHash  string
-	lastErr   string
-	self      *tg.User
-	restartCh chan struct{}
-	watch     *SubscriptionWatch
+	mu           sync.Mutex
+	h            *handle
+	state        string
+	phone        string
+	codeHash     string
+	codeDelivery string
+	lastErr      string
+	self         *tg.User
+	restartCh    chan struct{}
+	watch        *SubscriptionWatch
 }
 
 type handle struct {
@@ -124,6 +126,9 @@ func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := Status{State: m.state, Phone: m.phone, LastError: m.lastErr}
+	if m.state == StateCodeSent {
+		st.CodeDelivery = m.codeDelivery
+	}
 	if m.self != nil {
 		st.Username, st.UserID = m.self.Username, m.self.ID
 		st.Name = strings.TrimSpace(m.self.FirstName + " " + m.self.LastName)
@@ -224,7 +229,7 @@ func (m *Manager) session(ctx context.Context, dial dcs.DialFunc) error {
 		}
 		m.mu.Lock()
 		h = &handle{client: client, api: api, peers: peers.Options{}.Build(api)}
-		m.h, m.lastErr, m.codeHash = h, "", ""
+		m.h, m.lastErr, m.codeHash, m.codeDelivery = h, "", "", ""
 		if st.Authorized {
 			m.state, m.self = StateReady, st.User
 		} else {
@@ -276,10 +281,43 @@ func (m *Manager) StartLogin(ctx context.Context, phone string) error {
 	if !ok {
 		return fmt.Errorf("unexpected answer %T", sent)
 	}
+	delivery := codeDelivery(s.Type)
 	m.mu.Lock()
 	m.phone, m.codeHash, m.state, m.lastErr = phone, s.PhoneCodeHash, StateCodeSent, ""
+	m.codeDelivery = delivery
 	m.mu.Unlock()
+	m.log.Info("userbot login code requested", "delivery", delivery)
 	return nil
+}
+
+// codeDelivery exposes only the method, without Telegram's response payload.
+func codeDelivery(t tg.AuthSentCodeTypeClass) string {
+	switch t.(type) {
+	case *tg.AuthSentCodeTypeApp:
+		return "telegram_app"
+	case *tg.AuthSentCodeTypeSMS:
+		return "sms"
+	case *tg.AuthSentCodeTypeSMSWord:
+		return "sms_word"
+	case *tg.AuthSentCodeTypeSMSPhrase:
+		return "sms_phrase"
+	case *tg.AuthSentCodeTypeCall:
+		return "call"
+	case *tg.AuthSentCodeTypeFlashCall:
+		return "flash_call"
+	case *tg.AuthSentCodeTypeMissedCall:
+		return "missed_call"
+	case *tg.AuthSentCodeTypeEmailCode:
+		return "email"
+	case *tg.AuthSentCodeTypeSetUpEmailRequired:
+		return "email_setup"
+	case *tg.AuthSentCodeTypeFragmentSMS:
+		return "fragment"
+	case *tg.AuthSentCodeTypeFirebaseSMS:
+		return "firebase_sms"
+	default:
+		return "unknown"
+	}
 }
 
 // SubmitCode finishes the login, or asks for the 2FA password.

@@ -10,6 +10,20 @@ const input = "w-full max-w-xs rounded-lg border border-slate-600 bg-slate-700 p
 const primary = "rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500 disabled:opacity-40";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+const deliveryHints = new Map([
+  ["telegram_app", "Откройте служебный чат Telegram на устройстве, где уже выполнен вход в этот аккаунт."],
+  ["sms", "Проверьте SMS на указанном номере."],
+  ["sms_word", "Проверьте SMS и введите слово целиком."],
+  ["sms_phrase", "Проверьте SMS и введите фразу целиком."],
+  ["call", "Telegram сообщит код в телефонном звонке."],
+  ["flash_call", "Введите номер, с которого позвонил Telegram."],
+  ["missed_call", "Введите последние цифры номера из пропущенного вызова Telegram."],
+  ["email", "Проверьте почту, привязанную к аккаунту Telegram."],
+  ["email_setup", "Telegram требует сначала настроить почту для входа в официальном приложении."],
+  ["fragment", "Telegram направил код через Fragment. Откройте Fragment для этого номера."],
+  ["firebase_sms", "Telegram выбрал SMS через Firebase. Для этого способа нужно официальное мобильное приложение Telegram."],
+]);
+
 export default function UserbotPage() {
   const [st, setSt] = useState<UserbotStatus | null>(null);
   const [slot, setSlot] = useState(1);
@@ -54,6 +68,9 @@ export default function UserbotPage() {
   }
 
   const state = st?.state ?? "connecting";
+  const delivery = st?.code_delivery ?? "";
+  const canEnterCode = delivery !== "email_setup" && delivery !== "firebase_sms";
+  const textCode = delivery === "sms_word" || delivery === "sms_phrase";
   return (
     <div className="flex flex-col gap-5 p-4 sm:p-6">
       <h1 className="text-xl font-semibold">Юзербот</h1>
@@ -103,7 +120,7 @@ export default function UserbotPage() {
             <div>
               <button type="submit" className={primary} disabled={busy || phone.trim().length < 7}>Получить код</button>
             </div>
-            <p className="text-xs text-slate-500">Код придёт в приложение Telegram этого аккаунта (или по SMS). Сессия хранится в базе в зашифрованном виде.</p>
+            <p className="text-xs text-slate-500">Telegram выбирает способ доставки при запросе кода.</p>
           </form>
         )}
 
@@ -115,10 +132,17 @@ export default function UserbotPage() {
               void step(() => userbotCode(code, slot));
             }}
           >
-            <label className="text-sm text-slate-300" htmlFor="ub-code">Код из Telegram для {st?.phone}</label>
-            <input id="ub-code" className={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="12345" autoComplete="one-time-code" inputMode="numeric" />
+            <p className="text-sm text-slate-300" aria-live="polite">
+              {deliveryHints.get(delivery) ?? "У Terex нет данных о способе доставки этого кода."}
+            </p>
+            {canEnterCode && (
+              <>
+                <label className="text-sm text-slate-300" htmlFor="ub-code">Код для {st?.phone}</label>
+                <input id="ub-code" className={input} value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" inputMode={textCode ? "text" : "numeric"} />
+              </>
+            )}
             <div className="flex gap-2">
-              <button type="submit" className={primary} disabled={busy || code.trim().length < 4}>Войти</button>
+              {canEnterCode && <button type="submit" className={primary} disabled={busy || !code.trim()}>Войти</button>}
               <button type="button" className="rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600" disabled={busy} onClick={() => void step(() => userbotLogin(st?.phone ?? phone, slot))}>
                 Отправить код ещё раз
               </button>
