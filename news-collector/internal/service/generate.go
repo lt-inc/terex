@@ -147,22 +147,18 @@ func wantComment(rate int, roll float64) bool {
 
 const commentMaxRunes = 200
 
-// commentLine renders the admin remark as the post's last paragraph: "💬 **От админа:** __remark__".
-// It returns "" when the model left the remark out.
-func commentLine(comment, lang string, emoji bool) string {
-	c := truncateRunes(strings.Trim(cleanTitle(comment), " \"«»“”"), commentMaxRunes)
-	if c == "" {
-		return ""
+// commentLine keeps the optional final paragraph as plain text.
+func commentLine(comment string) string {
+	comment = strings.NewReplacer("*", "", "__", "", "`", "").Replace(comment)
+	comment = strings.Join(strings.Fields(comment), " ")
+	comment = strings.TrimLeft(comment, " \"«“💬>-")
+	if label, body, ok := strings.Cut(comment, ":"); ok {
+		switch strings.ToLower(strings.TrimSpace(label)) {
+		case "от админа", "комментарий", "admin", "comment":
+			comment = body
+		}
 	}
-	label := "От админа:"
-	if lang == "en" {
-		label = "Admin:"
-	}
-	line := "**" + label + "** __" + c + "__"
-	if emoji {
-		line = "💬 " + line
-	}
-	return line
+	return truncateRunes(strings.Trim(comment, " \"«»“”"), commentMaxRunes)
 }
 
 func (s *Service) draft(ctx context.Context, f domain.Flow, c domain.Cluster) (*domain.Post, error) {
@@ -187,7 +183,7 @@ func (s *Service) draft(ctx context.Context, f domain.Flow, c domain.Cluster) (*
 	out.Title = truncateRunes(out.Title, 120)
 	comment := ""
 	if withComment {
-		comment = commentLine(out.Comment, f.Language, f.UseEmoji)
+		comment = commentLine(out.Comment)
 	}
 	if comment == "" {
 		out.Text = trimToLimit(out.Text, f.MaxChars)
@@ -349,7 +345,7 @@ func buildPrompt(f domain.Flow, arts []domain.Article, withComment bool) []llm.M
 	}
 	if withComment {
 		sys.WriteString("\nAdmin comment (asked for this post only; most posts of the channel have none):\n")
-		fmt.Fprintf(&sys, "- In \"comment\" you MAY add one short remark from the channel admin, as if they added it by hand: one sentence, up to %d characters, in %s. Do not put it into \"text\": it is appended automatically.\n", commentMaxRunes-40, language)
+		fmt.Fprintf(&sys, "- In \"comment\" you MAY add one short remark from the channel admin, as if they added it by hand: one sentence, up to %d characters, in %s. Return just the sentence in plain text, without a label, emoji or markup. Do not put it into \"text\": it is appended automatically.\n", commentMaxRunes-40, language)
 		sys.WriteString("- It reacts to this exact story: a witty observation, light irony or a brief personal opinion. It may be informal; the post itself stays neutral.\n")
 		sys.WriteString("- It must not add facts, numbers, names or claims that are not in the sources, and must not repeat the headline or the lead.\n")
 		sys.WriteString("- Never joke about deaths, disasters, illness, violence or their victims. No insults, no politics.\n")
