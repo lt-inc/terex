@@ -61,7 +61,7 @@ export default function RunPage() {
             <div className="flex flex-wrap items-center gap-3">
               <span className="rounded bg-slate-700 px-2 py-0.5 text-sm">{RUN_STATUS_LABEL[run.status]}</span>
               <span className="text-sm text-slate-400">
-                пауза между отправками {run.delay_min}–{run.delay_max} с{run.status === "running" && run.next_at && new Date(run.next_at).getTime() > Date.now() ? `, следующая через ${Math.max(1, Math.round((new Date(run.next_at).getTime() - Date.now()) / 1000))} с` : ""}
+                пауза на аккаунт {run.delay_min}–{run.delay_max} с
               </span>
               <div className="ml-auto flex flex-wrap gap-2">
                 {run.status === "running" && <button type="button" className={button} disabled={busy} onClick={() => void act("pause")}>Пауза</button>}
@@ -76,11 +76,12 @@ export default function RunPage() {
             <div className="h-2 overflow-hidden rounded bg-slate-700">
               <div className="h-full bg-indigo-500" style={{ width: `${runProgress(run)}%` }} />
             </div>
-            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4 lg:grid-cols-7">
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
               {[
                 ["Чатов", run.total],
                 ["Отправлено", run.sent],
-                ["В очереди", run.queued],
+                ["В очереди", run.sends.filter((s) => s.status === "queued").length],
+                ["Отправляется", run.sends.filter((s) => s.status === "sending").length],
                 ["Ошибок", run.failed],
                 ["Пропущено", run.skipped],
                 ["Удалено", run.deleted],

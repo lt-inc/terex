@@ -177,12 +177,44 @@ func TestBroadcastLifecycle(t *testing.T) {
 	now := time.Now()
 	send, run, ok, err := s.ClaimBroadcastSend(ctx, now, 1000)
 	must(err)
-	if !ok || send.ChatID != c1.ID || send.Status != domain.SendSending || run.ID != runID || run.Queued != 2 {
+	if !ok || send.ChatID != c1.ID || send.Status != domain.SendSending || run.ID != runID {
 		t.Fatalf("claim: ok=%v send=%+v run=%+v", ok, send, run)
 	}
 	if allowed, err := s.CanSendBroadcast(ctx, send.ID); err != nil || !allowed {
 		t.Fatalf("global recipient must be eligible: %v %v", allowed, err)
 	}
+	overlap, err := s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "overlap", ChannelID: &chID, Status: domain.RunRunning, DelayMin: 5, DelayMax: 10},
+		[]SendPlan{{c1.ID, adID}})
+	must(err)
+	type result struct {
+		send domain.BroadcastSend
+		ok   bool
+		err  error
+	}
+	claims := make(chan result, 2)
+	for _, account := range []int64{1001, 1002} {
+		go func(account int64) {
+			send, _, ok, err := s.ClaimBroadcastSend(ctx, now, account)
+			claims <- result{send, ok, err}
+		}(account)
+	}
+	var second domain.BroadcastSend
+	for range 2 {
+		claim := <-claims
+		must(claim.err)
+		if claim.ok {
+			if second.ID != 0 || claim.send.ChatID != c2.ID || claim.send.UserbotID == nil {
+				t.Fatalf("workers must claim distinct chats across runs: %+v", claim.send)
+			}
+			second = claim.send
+		}
+	}
+	if second.ID == 0 {
+		t.Fatal("another account must claim the second chat while the first account is active")
+	}
+	secondID := *second.UserbotID
+	_, err = s.pool.Exec(ctx, `DELETE FROM news_collector.broadcast_runs WHERE id=$1`, overlap)
+	must(err)
 	must(s.RecordFirstBroadcastReceipt(ctx, send.ID, 76))
 	reserved, err := s.ReserveSubscription(ctx, send.ID, 1000, 3000000000, c1.ModeratorID, false)
 	must(err)
@@ -202,24 +234,15 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 	must(s.SetSendLink(ctx, send.ID, "https://t.me/+SEND1"))
 	must(s.MarkSendSent(ctx, send.ID, 77, "https://t.me/+SEND1"))
-	must(s.SetBroadcastRunNext(ctx, runID, now.Add(time.Hour)))
-	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now, 1000); err != nil || ok {
-		t.Fatalf("the pause must hold the next send back: ok=%v err=%v", ok, err)
-	}
-	must(s.DelayUserbot(ctx, 1000, now.Add(3*time.Hour)))
-	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(2*time.Hour), 1000); err != nil || ok {
+	must(s.DelayUserbot(ctx, secondID, now.Add(3*time.Hour)))
+	must(s.RequeueSend(ctx, second.ID, "Telegram requested a delay"))
+	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(2*time.Hour), secondID); err != nil || ok {
 		t.Fatalf("the delayed userbot must wait: ok=%v err=%v", ok, err)
 	}
-	second, _, ok, err := s.ClaimBroadcastSend(ctx, now.Add(2*time.Hour), 1001)
-	must(err)
-	if !ok || second.UserbotID == nil || *second.UserbotID != 1001 {
-		t.Fatal("the second send must be assigned to the other account")
-	}
-	must(s.RequeueSend(ctx, second.ID, "Telegram requested a delay"))
 	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(4*time.Hour), 1000); err != nil || ok {
 		t.Fatalf("the other account cannot take over a retry: ok=%v err=%v", ok, err)
 	}
-	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(4*time.Hour), 1001); err != nil || !ok {
+	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(4*time.Hour), secondID); err != nil || !ok {
 		t.Fatalf("the same account can retry: ok=%v err=%v", ok, err)
 	}
 

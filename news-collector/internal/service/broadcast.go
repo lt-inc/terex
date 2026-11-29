@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"html"
@@ -9,10 +10,12 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"terex/news-collector/internal/domain"
 	"terex/news-collector/internal/repository/postgres"
+	"terex/news-collector/internal/repository/telegram"
 	"terex/news-collector/internal/repository/userbot"
 )
 
@@ -516,8 +519,17 @@ func (s *Service) ControlBroadcastRun(ctx context.Context, id int64, action stri
 
 // ---- the worker ----
 
-// RunBroadcast sends one advert at a time, with a random pause between sends, and checks afterwards
-// whether the adverts survived. It runs until the context ends.
+type broadcastWorkerState struct {
+	busy bool
+	next time.Time
+}
+
+type broadcastWorkerResult struct {
+	userID int64
+	next   time.Time
+}
+
+// RunBroadcast gives each ready Telegram account one concurrent worker at a time.
 func (s *Service) RunBroadcast(ctx context.Context) {
 	if pool := s.userbots.snapshot(); len(pool) == 0 || !pool[0].Configured() {
 		return
@@ -529,14 +541,19 @@ func (s *Service) RunBroadcast(ctx context.Context) {
 	}
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
-	cursor := 0
+	workers := make(map[int64]broadcastWorkerState)
+	results := make(chan broadcastWorkerResult)
 	var nextRepeatCheck time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case result := <-results:
+			workers[result.userID] = broadcastWorkerState{next: result.next}
+			continue
 		case <-t.C:
 		}
+
 		now := s.now()
 		if !now.Before(nextRepeatCheck) {
 			nextRepeatCheck = now.Add(20 * time.Second)
@@ -544,23 +561,36 @@ func (s *Service) RunBroadcast(ctx context.Context) {
 				s.log.Warn("broadcast: could not schedule repeated pass", "err", err)
 			}
 		}
-		pool := s.userbots.snapshot()
-		ready := make(map[int]int64)
-		seen := make(map[int64]bool)
-		for i, bot := range pool {
-			if status := bot.Status(); status.State == userbot.StateReady && status.UserID > 0 && !seen[status.UserID] {
-				ready[i], seen[status.UserID] = status.UserID, true
+		for slot, bot := range s.userbots.snapshot() {
+			st := bot.Status()
+			worker := workers[st.UserID]
+			if st.State != userbot.StateReady || st.UserID <= 0 || worker.busy || now.Before(worker.next) {
+				continue
 			}
-		}
-		s.checkStep(ctx)
-		for n := 0; n < len(pool); n++ {
-			i := (cursor + n) % len(pool)
-			if id := ready[i]; id > 0 && s.broadcastStep(ctx, pool[i], id) {
-				cursor = (i + 1) % len(pool)
-				break
-			}
+			workers[st.UserID] = broadcastWorkerState{busy: true}
+			go func(bot UserBot, userID int64, legacy bool) {
+				next := s.runBroadcastAccount(ctx, bot, userID, legacy)
+				select {
+				case results <- broadcastWorkerResult{userID: userID, next: next}:
+				case <-ctx.Done():
+				}
+			}(bot, st.UserID, slot == 0)
 		}
 	}
+}
+
+func (s *Service) runBroadcastAccount(ctx context.Context, bot UserBot, userID int64, legacy bool) time.Time {
+	delayed, err := s.store.UserbotDelayed(ctx, userID, s.now())
+	if err != nil || delayed {
+		return time.Time{}
+	}
+	if next := s.checkStep(ctx, bot, userID, legacy); !next.IsZero() {
+		return next
+	}
+	if st := bot.Status(); st.State != userbot.StateReady || st.UserID != userID || ctx.Err() != nil {
+		return time.Time{}
+	}
+	return s.broadcastStep(ctx, bot, userID)
 }
 
 // pause picks the wait after a send, inside the run's bounds.
@@ -573,32 +603,30 @@ func pause(r domain.BroadcastRun) time.Duration {
 	return time.Duration(secs) * time.Second
 }
 
-func (s *Service) broadcastStep(ctx context.Context, bot UserBot, userID int64) bool {
+func (s *Service) broadcastStep(ctx context.Context, bot UserBot, userID int64) time.Time {
 	send, run, ok, err := s.store.ClaimBroadcastSend(ctx, s.now(), userID)
 	if err != nil {
 		s.log.Warn("broadcast: claim failed", "err", err)
-		return false
+		return time.Time{}
 	}
 	if !ok {
-		return false
+		return time.Time{}
 	}
 	wait, pace := s.processSend(ctx, bot, send, run)
+	bg := context.WithoutCancel(ctx)
+	var next time.Time
 	if pace {
-		interval := pause(run)
-		next := s.now().Add(interval)
-		if err := s.store.DelayUserbot(context.WithoutCancel(ctx), userID, s.now().Add(max(wait, interval))); err != nil {
+		next = s.now().Add(max(wait, pause(run)))
+		if err := s.store.DelayUserbot(bg, userID, next); err != nil {
 			s.log.Warn("broadcast: userbot delay not saved", "err", err)
 		}
-		if err := s.store.SetBroadcastRunNext(context.WithoutCancel(ctx), run.ID, next); err != nil {
-			s.log.Warn("broadcast: pause not saved", "run", run.ID, "err", err)
-		}
 	}
-	if done, err := s.store.FinishRunIfDone(context.WithoutCancel(ctx), run.ID); err != nil {
+	if done, err := s.store.FinishRunIfDone(bg, run.ID); err != nil {
 		s.log.Warn("broadcast: run not closed", "run", run.ID, "err", err)
 	} else if done {
 		s.log.Info("broadcast run finished", "run", run.ID)
 	}
-	return true
+	return next
 }
 
 // processSend posts one advert. pace tells the worker to wait before the next send; wait > 0 is an
@@ -654,20 +682,21 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		return 0, false
 	}
 
+	requeue := func(stage string, wait time.Duration) (time.Duration, bool) {
+		log.Warn("broadcast: flood wait", "stage", stage, "wait", wait.String())
+		if err := s.store.DelayUserbot(bg, *send.UserbotID, s.now().Add(wait)); err != nil {
+			end(domain.SendFailed, "Не удалось сохранить паузу Telegram.")
+			return wait, true
+		}
+		if err := s.store.RequeueSend(bg, send.ID, "Telegram flood wait, retrying"); err != nil {
+			log.Warn("broadcast: send not requeued", "err", err)
+		}
+		return wait, true
+	}
 	fail := func(stage string, err error) (time.Duration, bool) {
 		var fe *userbot.FloodError
 		if errors.As(err, &fe) {
-			// Telegram asks to slow down: try this send again after the wait.
-			wait := fe.Wait + 5*time.Second
-			log.Warn("broadcast: flood wait", "stage", stage, "wait", wait.String())
-			if rerr := s.store.DelayUserbot(bg, *send.UserbotID, s.now().Add(wait)); rerr != nil {
-				end(domain.SendFailed, "Не удалось сохранить паузу Telegram.")
-				return wait, true
-			}
-			if rerr := s.store.RequeueSend(bg, send.ID, "Telegram flood wait, retrying"); rerr != nil {
-				log.Warn("broadcast: send not requeued", "err", rerr)
-			}
-			return wait, true
+			return requeue(stage, fe.Wait+5*time.Second)
 		}
 		msg := stage + ": " + err.Error()
 		log.Warn("broadcast: send failed", "stage", stage, "err", err)
@@ -756,7 +785,10 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 	if err != nil {
 		return fail("channel", err)
 	}
-	link, err := s.tg.CreateInviteLink(ctx, token, ch.ChatID, fmt.Sprintf("#%d %s", run.ID, firstNonEmpty(info.Title, chat.Ref)))
+	link, wait, err := s.createBroadcastInvite(ctx, token, ch.ChatID, fmt.Sprintf("#%d %s", run.ID, firstNonEmpty(info.Title, chat.Ref)))
+	if wait > 0 {
+		return requeue("invite link", wait)
+	}
 	if err != nil {
 		return fail("invite link", inviteError(err))
 	}
@@ -882,6 +914,35 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 	return wait, true
 }
 
+type broadcastInviteGate struct {
+	mu    sync.Mutex
+	until time.Time
+}
+
+// Userbots share the publishing bot for invite links. Serialize this short Bot API call per token
+// and respect a provider wait across all userbots that use the token.
+func (s *Service) createBroadcastInvite(ctx context.Context, token, chatID, name string) (telegram.InviteLink, time.Duration, error) {
+	key := sha256.Sum256([]byte(token))
+	value, _ := s.broadcastInvites.LoadOrStore(key, new(broadcastInviteGate))
+	gate := value.(*broadcastInviteGate)
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return telegram.InviteLink{}, 0, err
+	}
+	if wait := gate.until.Sub(s.now()); wait > 0 {
+		return telegram.InviteLink{}, wait, nil
+	}
+	link, err := s.tg.CreateInviteLink(ctx, token, chatID, name)
+	var tgErr *telegram.Error
+	if errors.As(err, &tgErr) && tgErr.RetryAfter > 0 {
+		wait := tgErr.RetryAfter + time.Second
+		gate.until = s.now().Add(wait)
+		return telegram.InviteLink{}, wait, nil
+	}
+	return link, 0, err
+}
+
 func (s *Service) checkBroadcastBeforeSend(ctx context.Context, id int64) error {
 	ok, err := s.store.CanSendBroadcast(ctx, id)
 	if err != nil {
@@ -900,54 +961,34 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// checkStep looks for adverts that were deleted after posting; a few per pass, so it never competes
-// with sending for Telegram's rate limits.
-func (s *Service) checkStep(ctx context.Context) {
-	bots := make(map[int64]UserBot)
-	var ids []int64
-	var legacyID int64
-	for slot, bot := range s.userbots.snapshot() {
-		status := bot.Status()
-		if status.State != userbot.StateReady || status.UserID <= 0 || bots[status.UserID] != nil {
-			continue
-		}
-		if delayed, err := s.store.UserbotDelayed(ctx, status.UserID, s.now()); err != nil || delayed {
-			continue
-		}
-		bots[status.UserID] = bot
-		ids = append(ids, status.UserID)
-		if slot == 0 {
-			legacyID = status.UserID
-		}
-	}
-	if len(ids) == 0 {
-		return
-	}
-	due, err := s.store.SendsToCheck(ctx, checkFirst, checkSecond, 3, ids, legacyID > 0)
+// checkStep checks the account's own sent messages on the same worker that posts them.
+func (s *Service) checkStep(ctx context.Context, bot UserBot, userID int64, legacy bool) time.Time {
+	due, err := s.store.SendsToCheck(ctx, checkFirst, checkSecond, 2, []int64{userID}, legacy)
 	if err != nil {
 		s.log.Warn("broadcast: checks unavailable", "err", err)
-		return
+		return time.Time{}
 	}
 	bg := context.WithoutCancel(ctx)
 	for _, x := range due {
+		if st := bot.Status(); st.State != userbot.StateReady || st.UserID != userID || ctx.Err() != nil {
+			break
+		}
 		if x.MessageID == nil {
-			continue
-		}
-		id := legacyID
-		if x.UserbotID != nil {
-			id = *x.UserbotID
-		}
-		bot := bots[id]
-		if bot == nil || bot.Status().UserID != id {
 			continue
 		}
 		alive, err := bot.Exists(ctx, x.ChatRef, int(*x.MessageID))
 		var fe *userbot.FloodError
 		switch {
 		case errors.As(err, &fe):
-			_ = s.store.DelayUserbot(bg, id, s.now().Add(fe.Wait+5*time.Second))
-			delete(bots, id)
+			next := s.now().Add(fe.Wait + 5*time.Second)
+			if err := s.store.DelayUserbot(bg, userID, next); err != nil {
+				s.log.Warn("broadcast: userbot delay not saved", "err", err)
+			}
+			return next
 		case err != nil:
+			if ctx.Err() != nil {
+				return time.Time{}
+			}
 			s.log.Warn("broadcast: check failed", "send", x.ID, "chat", x.ChatRef, "err", err)
 			_ = s.store.SkipSendCheck(bg, x.ID)
 		default:
@@ -957,4 +998,5 @@ func (s *Service) checkStep(ctx context.Context) {
 			_ = s.store.SaveSendCheck(bg, x.ID, alive)
 		}
 	}
+	return time.Time{}
 }
