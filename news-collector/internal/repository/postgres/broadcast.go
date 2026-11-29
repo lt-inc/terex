@@ -18,7 +18,7 @@ const broadcastMigration = `
 CREATE TABLE IF NOT EXISTS news_collector.broadcast_chats(
  id bigserial PRIMARY KEY, ref text NOT NULL UNIQUE, title text NOT NULL DEFAULT '',
  keywords text[] NOT NULL DEFAULT '{}', note text NOT NULL DEFAULT '', enabled boolean NOT NULL DEFAULT true,
- cooldown_hours integer NOT NULL DEFAULT 24 CHECK (cooldown_hours BETWEEN 0 AND 8760),
+ cooldown_hours integer NOT NULL DEFAULT 3 CHECK (cooldown_hours BETWEEN 0 AND 8760),
  joined_at timestamptz, last_error text NOT NULL DEFAULT '', created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE IF NOT EXISTS news_collector.broadcast_runs(
  id bigserial PRIMARY KEY, name text NOT NULL, status text NOT NULL DEFAULT 'running' CHECK (status IN ('running','paused','done','cancelled')),
@@ -35,25 +35,25 @@ CREATE TABLE IF NOT EXISTS news_collector.broadcast_sends(
 CREATE INDEX IF NOT EXISTS news_broadcast_sends_status ON news_collector.broadcast_sends(status, run_id);
 ALTER TABLE news_collector.ad_joins ADD COLUMN IF NOT EXISTS send_id bigint REFERENCES news_collector.broadcast_sends(id) ON DELETE SET NULL;
 CREATE TABLE IF NOT EXISTS news_collector.userbot_session(
- id integer PRIMARY KEY CHECK (id = 1), data bytea NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+ id integer PRIMARY KEY CONSTRAINT userbot_slot_positive CHECK (id > 0), data bytea NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
 `
 
 // ---- userbot session ----
 
-func (s *Store) UserbotSession(ctx context.Context) ([]byte, error) {
+func (s *Store) UserbotSession(ctx context.Context, slot int) ([]byte, error) {
 	var data []byte
-	err := s.pool.QueryRow(ctx, `SELECT data FROM news_collector.userbot_session WHERE id=1`).Scan(&data)
+	err := s.pool.QueryRow(ctx, `SELECT data FROM news_collector.userbot_session WHERE id=$1`, slot).Scan(&data)
 	return data, mapErr(err)
 }
 
-func (s *Store) SaveUserbotSession(ctx context.Context, data []byte) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO news_collector.userbot_session(id,data) VALUES(1,$1)
- ON CONFLICT (id) DO UPDATE SET data=EXCLUDED.data, updated_at=now()`, data)
+func (s *Store) SaveUserbotSession(ctx context.Context, slot int, data []byte) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO news_collector.userbot_session(id,data) VALUES($1,$2)
+ ON CONFLICT (id) DO UPDATE SET data=EXCLUDED.data, updated_at=now()`, slot, data)
 	return err
 }
 
-func (s *Store) DeleteUserbotSession(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM news_collector.userbot_session WHERE id=1`)
+func (s *Store) DeleteUserbotSession(ctx context.Context, slot int) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM news_collector.userbot_session WHERE id=$1`, slot)
 	return err
 }
 
@@ -210,8 +210,10 @@ func (s *Store) CreateBroadcastRun(ctx context.Context, r domain.BroadcastRun, p
 	defer tx.Rollback(ctx)
 	status := r.Status
 	var id int64
-	err = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_runs(name,status,delay_min,delay_max,started_at,channel_id)
- VALUES($1,$2,$3,$4, CASE WHEN $2='running' THEN now() END,$5) RETURNING id`, r.Name, status, r.DelayMin, r.DelayMax, r.ChannelID).Scan(&id)
+	err = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_runs(name,status,delay_min,delay_max,started_at,channel_id,repeat_hours,repeat_at)
+ VALUES($1,$2,$3,$4,CASE WHEN $2='running' THEN now() END,$5,$6,
+ CASE WHEN $6>0 THEN now()+make_interval(hours=>$6) END) RETURNING id`,
+		r.Name, status, r.DelayMin, r.DelayMax, r.ChannelID, r.RepeatHours).Scan(&id)
 	if err != nil {
 		return 0, mapErr(err)
 	}
@@ -236,13 +238,15 @@ const runCols = `r.id, r.name, r.status, r.delay_min, r.delay_max, r.next_at, r.
  count(s.id) FILTER (WHERE s.status='failed'), count(s.id) FILTER (WHERE s.status='skipped'),
  count(s.id) FILTER (WHERE s.survived IS TRUE), count(s.id) FILTER (WHERE s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id),
- (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id AND j.left_at IS NULL),r.channel_id`
+ (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id AND j.left_at IS NULL),
+ r.channel_id,r.repeat_hours,r.repeat_at,r.repeat_parent_id`
 const runFrom = ` FROM news_collector.broadcast_runs r LEFT JOIN news_collector.broadcast_sends s ON s.run_id=r.id`
 
 func scanRun(r pgx.Row) (domain.BroadcastRun, error) {
 	var x domain.BroadcastRun
 	err := r.Scan(&x.ID, &x.Name, &x.Status, &x.DelayMin, &x.DelayMax, &x.NextAt, &x.StartedAt, &x.FinishedAt, &x.CreatedAt,
-		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.Survived, &x.Deleted, &x.Joins, &x.Active, &x.ChannelID)
+		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.Survived, &x.Deleted, &x.Joins, &x.Active, &x.ChannelID,
+		&x.RepeatHours, &x.RepeatAt, &x.RepeatParentID)
 	x.Ads = []domain.RunAd{}
 	return x, err
 }
@@ -325,7 +329,7 @@ func (s *Store) SetBroadcastRunNext(ctx context.Context, id int64, at time.Time)
 const sendCols = `s.id, s.run_id, s.chat_id, c.ref, c.title, s.ad_post_id, p.title, s.status, s.error, COALESCE(s.invite_link,''),
  s.message_id, s.survived, s.checks, s.checked_at, s.sent_at,
  (SELECT count(*) FROM news_collector.ad_joins j WHERE j.send_id=s.id), s.created_at,
- s.first_message_id,s.subscription_channel_id,s.subscription_state,s.subscription_note,s.subscription_retried,s.uncertain`
+ s.first_message_id,s.subscription_channel_id,s.subscription_state,s.subscription_note,s.subscription_retried,s.uncertain,s.userbot_id`
 const sendFrom = ` FROM news_collector.broadcast_sends s JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
  JOIN news_collector.ad_posts p ON p.id=s.ad_post_id`
 
@@ -333,7 +337,7 @@ func scanSend(r pgx.Row) (domain.BroadcastSend, error) {
 	var x domain.BroadcastSend
 	err := r.Scan(&x.ID, &x.RunID, &x.ChatID, &x.ChatRef, &x.ChatTitle, &x.AdPostID, &x.AdTitle, &x.Status, &x.Error, &x.InviteLink,
 		&x.MessageID, &x.Survived, &x.Checks, &x.CheckedAt, &x.SentAt, &x.Joins, &x.CreatedAt,
-		&x.FirstMessageID, &x.SubscriptionChannelID, &x.SubscriptionState, &x.SubscriptionNote, &x.SubscriptionRetried, &x.Uncertain)
+		&x.FirstMessageID, &x.SubscriptionChannelID, &x.SubscriptionState, &x.SubscriptionNote, &x.SubscriptionRetried, &x.Uncertain, &x.UserbotID)
 	return x, err
 }
 
@@ -365,12 +369,14 @@ func (s *Store) BroadcastSend(ctx context.Context, id int64) (domain.BroadcastSe
 
 // ClaimBroadcastSend takes the next queued send of a running run whose pause is over and marks it
 // 'sending'. ok is false when there is nothing to do.
-func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time) (domain.BroadcastSend, domain.BroadcastRun, bool, error) {
+func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time, userID int64) (domain.BroadcastSend, domain.BroadcastRun, bool, error) {
 	var id, runID int64
-	err := s.pool.QueryRow(ctx, `UPDATE news_collector.broadcast_sends SET status='sending' WHERE id=(
+	err := s.pool.QueryRow(ctx, `UPDATE news_collector.broadcast_sends SET status='sending',userbot_id=$2 WHERE id=(
  SELECT s.id FROM news_collector.broadcast_sends s JOIN news_collector.broadcast_runs r ON r.id=s.run_id
  WHERE s.status='queued' AND r.status='running' AND (r.next_at IS NULL OR r.next_at<=$1)
- ORDER BY r.id, s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED) RETURNING id, run_id`, now).Scan(&id, &runID)
+ AND (s.userbot_id IS NULL OR s.userbot_id=$2)
+ AND NOT EXISTS (SELECT FROM news_collector.userbot_waits WHERE user_id=$2 AND ready_at>$1)
+ ORDER BY r.id, s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED) RETURNING id, run_id`, now, userID).Scan(&id, &runID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.BroadcastSend{}, domain.BroadcastRun{}, false, nil
 	}
@@ -383,6 +389,18 @@ func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time) (domain.B
 	}
 	run, err := s.BroadcastRun(ctx, runID)
 	return send, run, err == nil, err
+}
+
+func (s *Store) UserbotDelayed(ctx context.Context, userID int64, now time.Time) (bool, error) {
+	var delayed bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM news_collector.userbot_waits WHERE user_id=$1 AND ready_at>$2)`, userID, now).Scan(&delayed)
+	return delayed, err
+}
+
+func (s *Store) DelayUserbot(ctx context.Context, userID int64, until time.Time) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO news_collector.userbot_waits VALUES($1,$2)
+ ON CONFLICT(user_id) DO UPDATE SET ready_at=greatest(userbot_waits.ready_at,EXCLUDED.ready_at)`, userID, until)
+	return err
 }
 
 // RecoverBroadcastSends turns sends interrupted by a restart into failures: the message may or may not
@@ -448,17 +466,28 @@ func (s *Store) SkipQueuedSends(ctx context.Context, runID int64, msg string) er
 
 // FinishRunIfDone closes a running run that has nothing left to send.
 func (s *Store) FinishRunIfDone(ctx context.Context, runID int64) (bool, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_runs SET status='done', finished_at=now()
- WHERE id=$1 AND status='running' AND NOT EXISTS (SELECT 1 FROM news_collector.broadcast_sends WHERE run_id=$1 AND status IN ('queued','sending'))`, runID)
-	return tag.RowsAffected() > 0, err
+	var done bool
+	err := s.pool.QueryRow(ctx, `WITH finished AS (
+ UPDATE news_collector.broadcast_runs SET status='done', finished_at=now(),
+ repeat_at=CASE WHEN repeat_hours>0 THEN greatest(repeat_at,now()+make_interval(hours=>repeat_hours)) END
+ WHERE id=$1 AND status='running' AND NOT EXISTS (SELECT 1 FROM news_collector.broadcast_sends WHERE run_id=$1 AND status IN ('queued','sending'))
+ RETURNING id,repeat_parent_id,finished_at
+ ), rescheduled AS (
+ UPDATE news_collector.broadcast_runs parent
+ SET repeat_at=greatest(parent.repeat_at,f.finished_at+make_interval(hours=>parent.repeat_hours))
+ FROM finished f WHERE parent.id=f.repeat_parent_id AND parent.repeat_hours>0
+ )
+ SELECT EXISTS(SELECT FROM finished)`, runID).Scan(&done)
+	return done, err
 }
 
 // SendsToCheck lists sent adverts due for a "was it deleted?" check: the first one shortly after the post
 // (moderators and bots act fast), the second after a while.
-func (s *Store) SendsToCheck(ctx context.Context, first, second time.Duration, limit int) ([]domain.BroadcastSend, error) {
+func (s *Store) SendsToCheck(ctx context.Context, first, second time.Duration, limit int, accountIDs []int64, legacyReady bool) ([]domain.BroadcastSend, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+sendCols+sendFrom+` WHERE s.status='sent' AND s.message_id IS NOT NULL AND s.survived IS DISTINCT FROM FALSE AND (
  (s.checks=0 AND s.sent_at <= now() - make_interval(secs => $1)) OR (s.checks=1 AND s.sent_at <= now() - make_interval(secs => $2)))
- ORDER BY s.sent_at LIMIT $3`, first.Seconds(), second.Seconds(), limit)
+ AND (s.userbot_id=ANY($4::bigint[]) OR (s.userbot_id IS NULL AND $5))
+ ORDER BY s.sent_at LIMIT $3`, first.Seconds(), second.Seconds(), limit, accountIDs, legacyReady)
 	return s.collectSends(rows, err)
 }
 

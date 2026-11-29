@@ -15,10 +15,11 @@ import (
 type SessionStore struct {
 	Store  *postgres.Store
 	Sealer *Sealer
+	Slot   int
 }
 
 func (s SessionStore) LoadSession(ctx context.Context) ([]byte, error) {
-	data, err := s.Store.UserbotSession(ctx)
+	data, err := s.Store.UserbotSession(ctx, s.Slot)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil, session.ErrNotFound
 	}
@@ -37,5 +38,5 @@ func (s SessionStore) StoreSession(ctx context.Context, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return s.Store.SaveUserbotSession(ctx, sealed)
+	return s.Store.SaveUserbotSession(ctx, s.Slot, sealed)
 }

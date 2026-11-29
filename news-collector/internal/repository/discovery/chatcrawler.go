@@ -25,7 +25,7 @@ type Venue struct {
 
 type Searcher interface {
 	Name() string
-	Search(context.Context, string, string) ([]Venue, error)
+	Search(context.Context, string, string) ([]Venue, int, error)
 }
 
 type RateLimit struct{ Until time.Time }
@@ -143,29 +143,45 @@ func (c *ChatCrawler) call(ctx context.Context, session, version string, msg rpc
 	return result.Result, sid, nil
 }
 
-func (c *ChatCrawler) Search(ctx context.Context, query, language string) ([]Venue, error) {
+func (c *ChatCrawler) Search(ctx context.Context, query, language string) ([]Venue, int, error) {
 	const version = "2025-03-26"
 	data, sid, err := c.call(ctx, "", "", rpc{ID: 1, Method: "initialize", Params: map[string]any{
 		"protocolVersion": version, "capabilities": map[string]any{}, "clientInfo": map[string]string{"name": "Terex", "version": "1"},
 	}})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var init struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
 	if json.Unmarshal(data, &init) != nil || init.ProtocolVersion == "" {
-		return nil, errors.New("invalid ChatCrawler protocol negotiation")
+		return nil, 0, errors.New("invalid ChatCrawler protocol negotiation")
 	}
 	if _, _, err = c.call(ctx, sid, init.ProtocolVersion, rpc{Method: "notifications/initialized", Params: map[string]any{}}); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	data, _, err = c.call(ctx, sid, init.ProtocolVersion, rpc{ID: 2, Method: "tools/call", Params: map[string]any{
-		"name": "find_venues", "arguments": map[string]any{"query": query, "type": "group", "language": language, "lang": "ru", "limit": 10, "sort": "relevance"},
-	}})
-	if err != nil {
-		return nil, err
+	const pageSize, maxPages = 30, 3
+	var venues []Venue
+	for page := 0; page < maxPages; page++ {
+		data, _, err = c.call(ctx, sid, init.ProtocolVersion, rpc{ID: 2 + page, Method: "tools/call", Params: map[string]any{
+			"name": "find_venues", "arguments": map[string]any{"query": query, "type": "group", "language": language, "lang": "ru", "limit": pageSize, "page": page, "sort": "relevance"},
+		}})
+		if err != nil {
+			return venues, page + 1, err
+		}
+		items, err := parseVenues(data)
+		if err != nil {
+			return venues, page + 1, err
+		}
+		venues = append(venues, items...)
+		if len(items) < pageSize {
+			return venues, page + 1, nil
+		}
 	}
+	return venues, maxPages, nil
+}
+
+func parseVenues(data json.RawMessage) ([]Venue, error) {
 	var response struct {
 		IsError    bool            `json:"isError"`
 		Structured json.RawMessage `json:"structuredContent"`

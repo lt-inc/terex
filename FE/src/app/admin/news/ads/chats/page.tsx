@@ -29,7 +29,7 @@ export default function BroadcastChatsPage() {
   const [importScope, setImportScope] = useState("");
   const [text, setText] = useState("");
   const [kw, setKw] = useState("");
-  const [cooldown, setCooldown] = useState(24);
+  const [cooldown, setCooldown] = useState(3);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [remove, setRemove] = useState<BroadcastChat | null>(null);
   const [busy, setBusy] = useState(false);

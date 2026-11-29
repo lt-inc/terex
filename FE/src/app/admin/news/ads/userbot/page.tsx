@@ -12,6 +12,8 @@ const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export default function UserbotPage() {
   const [st, setSt] = useState<UserbotStatus | null>(null);
+  const [slot, setSlot] = useState(1);
+  const [slots, setSlots] = useState(1);
   const [phone, setPhone] = useState("");
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
@@ -19,18 +21,22 @@ export default function UserbotPage() {
   const [error, setError] = useState("");
   const [confirmLogout, setConfirmLogout] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      setSt(await fetchUserbot());
+      const status = await fetchUserbot(signal, slot);
+      if (signal.aborted) return;
+      setSt(status);
+      setSlots(status.slots ?? 1);
       setError("");
     } catch (e) {
-      setError(msg(e));
+      if (!signal.aborted) setError(msg(e));
     }
-  }, []);
+  }, [slot]);
   useEffect(() => {
-    void load();
-    const t = setInterval(() => void load(), 5000);
-    return () => clearInterval(t);
+    const controller = new AbortController();
+    void load(controller.signal);
+    const t = setInterval(() => void load(controller.signal), 5000);
+    return () => { clearInterval(t); controller.abort(); };
   }, [load]);
 
   async function step(work: () => Promise<UserbotStatus>) {
@@ -53,6 +59,15 @@ export default function UserbotPage() {
       <h1 className="text-xl font-semibold">Юзербот</h1>
       <NewsNav />
       <AdsNav />
+      <label className="flex flex-wrap items-center gap-2 text-sm">
+        Аккаунт рассылки
+        <select className={input} value={slot} disabled={busy} onChange={(e) => {
+          setSt(null); setPhone(""); setCode(""); setPassword(""); setConfirmLogout(false); setError(""); setSlot(Number(e.target.value));
+        }}>
+          {Array.from({ length: slots }, (_, i) => <option key={i + 1} value={i + 1}>Аккаунт {i + 1}</option>)}
+        </select>
+        {st && <span className="text-slate-400">Готово к рассылке · {st.ready_count ?? Number(st.state === "ready")}</span>}
+      </label>
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       <section className="flex max-w-2xl flex-col gap-4 rounded-xl border border-slate-700 bg-slate-800/60 p-4">
         <div>
@@ -80,7 +95,7 @@ export default function UserbotPage() {
             className="flex flex-col gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              void step(() => userbotLogin(phone));
+              void step(() => userbotLogin(phone, slot));
             }}
           >
             <label className="text-sm text-slate-300" htmlFor="ub-phone">Телефон аккаунта в международном формате</label>
@@ -97,14 +112,14 @@ export default function UserbotPage() {
             className="flex flex-col gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              void step(() => userbotCode(code));
+              void step(() => userbotCode(code, slot));
             }}
           >
             <label className="text-sm text-slate-300" htmlFor="ub-code">Код из Telegram для {st?.phone}</label>
             <input id="ub-code" className={input} value={code} onChange={(e) => setCode(e.target.value)} placeholder="12345" autoComplete="one-time-code" inputMode="numeric" />
             <div className="flex gap-2">
               <button type="submit" className={primary} disabled={busy || code.trim().length < 4}>Войти</button>
-              <button type="button" className="rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600" disabled={busy} onClick={() => void step(() => userbotLogin(st?.phone ?? phone))}>
+              <button type="button" className="rounded-lg bg-slate-700 px-3 py-2 text-sm hover:bg-slate-600" disabled={busy} onClick={() => void step(() => userbotLogin(st?.phone ?? phone, slot))}>
                 Отправить код ещё раз
               </button>
             </div>
@@ -116,7 +131,7 @@ export default function UserbotPage() {
             className="flex flex-col gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              void step(() => userbotPassword(password));
+              void step(() => userbotPassword(password, slot));
             }}
           >
             <label className="text-sm text-slate-300" htmlFor="ub-pass">Пароль двухфакторной защиты</label>
@@ -141,7 +156,7 @@ export default function UserbotPage() {
           onCancel={() => setConfirmLogout(false)}
           onConfirm={() => {
             setConfirmLogout(false);
-            void step(userbotLogout);
+            void step(() => userbotLogout(slot));
           }}
         />
       )}

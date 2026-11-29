@@ -13,6 +13,20 @@ import (
 )
 
 const discoveryMigration = `
+DO $$ BEGIN
+ IF (SELECT column_default FROM information_schema.columns WHERE table_schema='news_collector'
+ AND table_name='broadcast_chats' AND column_name='cooldown_hours') = '24' THEN
+  ALTER TABLE news_collector.broadcast_chats ALTER COLUMN cooldown_hours SET DEFAULT 3;
+  UPDATE news_collector.broadcast_chats SET cooldown_hours=3 WHERE cooldown_hours=24;
+ END IF;
+END $$;
+ALTER TABLE news_collector.userbot_session DROP CONSTRAINT IF EXISTS userbot_session_id_check;
+CREATE TABLE IF NOT EXISTS news_collector.userbot_waits(user_id bigint PRIMARY KEY, ready_at timestamptz NOT NULL);
+ALTER TABLE news_collector.broadcast_sends ADD COLUMN IF NOT EXISTS userbot_id bigint;
+ALTER TABLE news_collector.broadcast_runs
+ ADD COLUMN IF NOT EXISTS repeat_hours integer NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS repeat_at timestamptz,
+ ADD COLUMN IF NOT EXISTS repeat_parent_id bigint REFERENCES news_collector.broadcast_runs(id);
 ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS all_channels boolean NOT NULL DEFAULT true;
 ALTER TABLE news_collector.broadcast_chats ALTER COLUMN all_channels SET DEFAULT false;
 ALTER TABLE news_collector.broadcast_chats ADD COLUMN IF NOT EXISTS subscription_moderator_id bigint NOT NULL DEFAULT 0;
@@ -56,8 +70,6 @@ CREATE TABLE IF NOT EXISTS news_collector.chat_search_findings(
  source_url text NOT NULL DEFAULT '', phrases text[] NOT NULL DEFAULT '{}', found_at timestamptz NOT NULL,
  status text NOT NULL DEFAULT 'pending', rules text NOT NULL DEFAULT '', rules_url text NOT NULL DEFAULT '',
  PRIMARY KEY(target_id,channel_id));
-CREATE TABLE IF NOT EXISTS news_collector.chat_search_budget(
- provider text NOT NULL, day date NOT NULL, used integer NOT NULL, PRIMARY KEY(provider,day));
 CREATE TABLE IF NOT EXISTS news_collector.chat_search_cooldowns(
  provider text PRIMARY KEY, until_at timestamptz NOT NULL);
 `
@@ -312,20 +324,14 @@ func (s *Store) ClaimSearch(ctx context.Context, provider string, now time.Time)
 	return j, p, tx.Commit(ctx)
 }
 
-func (s *Store) ReserveSearchRequest(ctx context.Context, provider string, now time.Time, limit int) (time.Time, error) {
+func (s *Store) SearchCooldown(ctx context.Context, provider string, now time.Time) (time.Time, error) {
 	var until time.Time
 	err := s.pool.QueryRow(ctx, `SELECT until_at FROM news_collector.chat_search_cooldowns WHERE provider=$1 AND until_at>$2`, provider, now).Scan(&until)
 	if err == nil {
 		return until, nil
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return time.Time{}, err
-	}
-	tag, err := s.pool.Exec(ctx, `INSERT INTO news_collector.chat_search_budget(provider,day,used)
- VALUES($1,($2::timestamptz AT TIME ZONE 'UTC')::date,1)
- ON CONFLICT(provider,day) DO UPDATE SET used=chat_search_budget.used+1 WHERE chat_search_budget.used<$3`, provider, now, limit)
-	if err == nil && tag.RowsAffected() == 0 {
-		return now.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour), nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		return time.Time{}, nil
 	}
 	return time.Time{}, err
 }

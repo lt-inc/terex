@@ -35,7 +35,7 @@ export default function RunPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  async function act(action: "pause" | "resume" | "cancel" | "retry") {
+  async function act(action: "pause" | "resume" | "cancel" | "retry" | "stop-repeat") {
     setBusy(true);
     setError("");
     try {
@@ -67,9 +67,12 @@ export default function RunPage() {
                 {run.status === "running" && <button type="button" className={button} disabled={busy} onClick={() => void act("pause")}>Пауза</button>}
                 {run.status === "paused" && <button type="button" className="rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-500 disabled:opacity-40" disabled={busy} onClick={() => void act("resume")}>Запустить</button>}
                 {run.failed > 0 && run.status !== "cancelled" && <button type="button" className={button} disabled={busy} onClick={() => void act("retry")}>Повторить ошибки ({run.failed})</button>}
+                {!!run.repeat_hours && <button type="button" className={button} disabled={busy} onClick={() => void act("stop-repeat")}>Остановить автоповтор ({run.repeat_hours} ч)</button>}
                 {(run.status === "running" || run.status === "paused") && <button type="button" className={button} disabled={busy} onClick={() => setConfirmCancel(true)}>Отменить</button>}
               </div>
             </div>
+            {run.repeat_parent_id && <Link href={`/admin/news/ads/runs/${run.repeat_parent_id}`} className="text-sm text-sky-300 hover:underline">Автоповтор прохода #{run.repeat_parent_id}</Link>}
+            {run.repeat_at && run.status !== "cancelled" && <p className="text-sm text-slate-400">Автоповтор с {new Date(run.repeat_at).toLocaleString("ru-RU")} после завершения прохода</p>}
             <div className="h-2 overflow-hidden rounded bg-slate-700">
               <div className="h-full bg-indigo-500" style={{ width: `${runProgress(run)}%` }} />
             </div>
@@ -145,6 +148,7 @@ export default function RunPage() {
                         {s.subscription_state === "manual" && <div className="text-xs text-amber-300">Подписка требует ручной проверки</div>}
                         {s.subscription_note && <div className="max-w-xs text-xs text-amber-200">{s.subscription_note}</div>}
                         {s.subscription_retried && <div className="text-xs text-slate-400">Право на повтор после подписки использовано</div>}
+                        {s.userbot_id && <div className="text-xs text-slate-400">Юзербот {s.userbot_id}</div>}
                         {s.error && <div className="max-w-xs text-xs text-slate-400">{s.error}</div>}
                       </td>
                       <td className="p-3 text-xs">

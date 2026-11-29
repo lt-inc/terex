@@ -131,6 +131,7 @@ function ChannelSearch({ channel, channels }: { channel: number; channels: NewsC
     <section className="grid max-w-4xl gap-4 rounded-xl border border-slate-700 bg-slate-800/60 p-4 sm:grid-cols-2">
       <label className="text-sm">
         <span className="mb-1 block text-slate-300">Поисковые фразы</span>
+        <p className="text-xs text-slate-400">До шести фраз. Можно вводить через запятую, с новой строки или списком хэштегов.</p>
         <textarea className={input} rows={4} value={phrases} onChange={(e) => setPhrases(e.target.value)} placeholder={"нейросети\nфриланс\nбарахолка Томск"} />
         <span className="text-xs text-slate-400">До 6 фраз, каждая на отдельной строке.</span>
       </label>
