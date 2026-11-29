@@ -52,6 +52,7 @@ export interface BroadcastRunAd {
 
 export interface BroadcastRun {
   repeat_hours?: number;
+  include_new_chats?: boolean;
   repeat_at?: string | null;
   repeat_parent_id?: number | null;
   id: number;
@@ -94,6 +95,7 @@ export interface BroadcastSend {
   subscription_state: string;
   subscription_note: string;
   subscription_retried: boolean;
+  moderator_checked?: boolean;
   uncertain: boolean;
   survived: boolean | null;
   checks: number;
@@ -103,12 +105,28 @@ export interface BroadcastSend {
   created_at: string;
 }
 
+export interface BroadcastAccountLoad {
+  slot?: number;
+  user_id?: number;
+  name?: string;
+  state: string;
+  processed: number;
+  sent: number;
+  pause_until?: string;
+  pause_reason?: string;
+  active_run_id?: number;
+  active_chat?: string;
+}
+
 export interface BroadcastRunDetail extends BroadcastRun {
   sends: BroadcastSend[];
+  accounts?: BroadcastAccountLoad[];
+  eta_seconds?: number;
 }
 
 export interface BroadcastRunInput {
   repeat_hours?: number;
+  include_new_chats?: boolean;
   name: string;
   channel_id: number;
   ad_ids: number[];

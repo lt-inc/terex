@@ -50,29 +50,30 @@ type BroadcastChat struct {
 
 // BroadcastRun is an advertising pass.
 type BroadcastRun struct {
-	ID             int64      `json:"id"`
-	ChannelID      *int64     `json:"channel_id"` // legacy runs can contain ads from multiple channels
-	RepeatHours    int        `json:"repeat_hours"`
-	RepeatAt       *time.Time `json:"repeat_at"`
-	RepeatParentID *int64     `json:"repeat_parent_id"`
-	Name           string     `json:"name"`
-	Status         string     `json:"status"`
-	DelayMin       int        `json:"delay_min"` // seconds between two sends
-	DelayMax       int        `json:"delay_max"`
-	NextAt         *time.Time `json:"next_at"`
-	StartedAt      *time.Time `json:"started_at"`
-	FinishedAt     *time.Time `json:"finished_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	Ads            []RunAd    `json:"ads"`
-	Total          int        `json:"total"`
-	Queued         int        `json:"queued"`
-	Sent           int        `json:"sent"`
-	Failed         int        `json:"failed"`
-	Skipped        int        `json:"skipped"`
-	Survived       int        `json:"survived"`
-	Deleted        int        `json:"deleted"`
-	Joins          int        `json:"joins"`
-	Active         int        `json:"active"` // of the joins, still subscribed
+	ID              int64      `json:"id"`
+	ChannelID       *int64     `json:"channel_id"` // legacy runs can contain ads from multiple channels
+	IncludeNewChats bool       `json:"include_new_chats"`
+	RepeatHours     int        `json:"repeat_hours"`
+	RepeatAt        *time.Time `json:"repeat_at"`
+	RepeatParentID  *int64     `json:"repeat_parent_id"`
+	Name            string     `json:"name"`
+	Status          string     `json:"status"`
+	DelayMin        int        `json:"delay_min"` // seconds between two sends
+	DelayMax        int        `json:"delay_max"`
+	NextAt          *time.Time `json:"next_at"`
+	StartedAt       *time.Time `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at"`
+	CreatedAt       time.Time  `json:"created_at"`
+	Ads             []RunAd    `json:"ads"`
+	Total           int        `json:"total"`
+	Queued          int        `json:"queued"`
+	Sent            int        `json:"sent"`
+	Failed          int        `json:"failed"`
+	Skipped         int        `json:"skipped"`
+	Survived        int        `json:"survived"`
+	Deleted         int        `json:"deleted"`
+	Joins           int        `json:"joins"`
+	Active          int        `json:"active"` // of the joins, still subscribed
 }
 
 // RunAd is an advert taking part in a run, with the channel it promotes.
@@ -105,6 +106,8 @@ type BroadcastSend struct {
 	SubscriptionRetried   bool       `json:"subscription_retried"`
 	Uncertain             bool       `json:"uncertain"`
 	UserbotID             *int64     `json:"userbot_id"`
+	ProcessedAt           *time.Time `json:"processed_at,omitempty"`
+	ModeratorChecked      bool       `json:"moderator_checked"`
 	Survived              *bool      `json:"survived"`
 	Checks                int        `json:"checks"`
 	CheckedAt             *time.Time `json:"checked_at"`

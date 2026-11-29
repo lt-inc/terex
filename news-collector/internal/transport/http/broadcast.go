@@ -36,7 +36,7 @@ func registerBroadcast(api *http.ServeMux, a *API) {
 	api.HandleFunc("GET /api/broadcast/runs", a.listBroadcastRuns)
 	api.HandleFunc("POST /api/broadcast/runs", a.createBroadcastRun)
 	api.HandleFunc("GET /api/broadcast/runs/{id}", a.getBroadcastRun)
-	for _, action := range []string{"pause", "resume", "cancel", "retry", "stop-repeat"} {
+	for _, action := range []string{"pause", "resume", "cancel", "retry", "stop-repeat", "include-new-chats", "fixed-recipients"} {
 		api.HandleFunc("POST /api/broadcast/runs/{id}/"+action, a.controlBroadcastRun(action))
 	}
 }

@@ -33,6 +33,7 @@ export default function RunsPage() {
   const [delayMax, setDelayMax] = useState(120);
   const [paused, setPaused] = useState(false);
   const [repeatHours, setRepeatHours] = useState(0);
+  const [includeNewChats, setIncludeNewChats] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -72,6 +73,7 @@ export default function RunsPage() {
     setDelayMax(copy?.delay_max ?? 120);
     setPaused(true);
     setRepeatHours(0);
+    setIncludeNewChats(false);
     setError("");
     setCreating(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -81,7 +83,7 @@ export default function RunsPage() {
     setBusy(true);
     setError("");
     try {
-      const run = await createBroadcastRun({ name, channel_id: channel, ad_ids: adIDs, chat_ids: chatIDs, delay_min: delayMin, delay_max: delayMax, paused, repeat_hours: repeatHours });
+      const run = await createBroadcastRun({ name, channel_id: channel, ad_ids: adIDs, chat_ids: chatIDs, delay_min: delayMin, delay_max: delayMax, paused, repeat_hours: repeatHours, include_new_chats: repeatHours > 0 && includeNewChats });
       router.push(`/admin/news/ads/runs/${run.id}`);
     } catch (e) {
       setError(msg(e));
@@ -185,6 +187,12 @@ export default function RunsPage() {
               onChange={(e) => setRepeatHours(Number(e.target.value))} />
             <span className="text-xs text-slate-400">От 3 часов. Будут использованы выбранные объявления и доступные адресаты. 0 отключает повтор.</span>
           </label>
+          {repeatHours > 0 && (
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={includeNewChats} onChange={(e) => setIncludeNewChats(e.target.checked)} />
+              Добавлять новые одобренные чаты этого канала
+            </label>
+          )}
           <div className="flex items-center gap-3">
             <button
               type="button"
