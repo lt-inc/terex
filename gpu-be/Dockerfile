@@ -9,7 +9,9 @@
 # плюс ffmpeg и системный python3 (они хоть и из hostPath-монтируемого
 # ~/.local не ставятся, но интерпретатор должен быть той же версии, что
 # собирала С-расширения в site-packages).
-FROM golang:1.26 AS build
+FROM golang:1.26 AS toolchain
+
+FROM toolchain AS build
 WORKDIR /src
 COPY go.work go.work.sum ./
 COPY proto ./proto
@@ -20,8 +22,14 @@ RUN mkdir -p main-be && printf 'module terex/main-be\n\ngo 1.26\n' > main-be/go.
 RUN cd gpu-be && CGO_ENABLED=0 go build -o /out/gpu-be ./cmd/gpu-be
 
 FROM ubuntu:26.04
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg python3 ca-certificates fonts-liberation \
-    && rm -rf /var/lib/apt/lists/*
+# The base image has no CA bundle until ca-certificates is installed.
+ARG UBUNTU_APT_MIRROR=https://mirrors.edge.kernel.org/ubuntu/
+RUN --mount=type=bind,from=toolchain,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/apt-ca-certificates.crt \
+    set -eu; \
+    sed -i "s|^URIs: .*|URIs: ${UBUNTU_APT_MIRROR}|" /etc/apt/sources.list.d/ubuntu.sources; \
+    set -- -o Acquire::https::CaInfo=/tmp/apt-ca-certificates.crt -o Acquire::https::Timeout=20 -o Acquire::Retries=3; \
+    apt-get "$@" update --error-on=any; \
+    apt-get "$@" install -y --no-install-recommends ffmpeg python3 ca-certificates fonts-liberation; \
+    rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/gpu-be /usr/local/bin/gpu-be
 ENTRYPOINT ["gpu-be"]

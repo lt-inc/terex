@@ -87,8 +87,8 @@ jobs:
           push: true
           provenance: false
           tags: ${{ steps.meta.outputs.tags }}
-          cache-from: type=registry,ref=${{ env.IMAGE_GPU }}:buildcache
-          cache-to: type=registry,ref=${{ env.IMAGE_GPU }}:buildcache,mode=max
+          cache-from: type=gha,scope=terex-gpu-be
+          cache-to: type=gha,scope=terex-gpu-be,mode=max,ignore-error=true
 
   build-fe:
     runs-on: ubuntu-latest
