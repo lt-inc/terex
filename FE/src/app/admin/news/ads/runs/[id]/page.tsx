@@ -7,6 +7,8 @@ import AdsNav from "@/components/news/AdsNav";
 import ConfirmAction from "@/components/ui/ConfirmAction";
 import { retention } from "@/lib/news-ads";
 import { RUN_STATUS_LABEL, SEND_STATUS_LABEL, controlBroadcastRun, fetchBroadcastRun, runProgress, survivalLabel } from "@/lib/news-broadcast";
+import RunActivity from "@/components/news/RunActivity";
+import type { BroadcastRunAction } from "@/lib/news-broadcast";
 import { relativeTime } from "@/lib/news-flow";
 import type { BroadcastRunDetail } from "@/types/broadcast";
 
@@ -35,7 +37,7 @@ export default function RunPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  async function act(action: "pause" | "resume" | "cancel" | "retry" | "stop-repeat") {
+  async function act(action: BroadcastRunAction) {
     setBusy(true);
     setError("");
     try {
@@ -73,6 +75,13 @@ export default function RunPage() {
             </div>
             {run.repeat_parent_id && <Link href={`/admin/news/ads/runs/${run.repeat_parent_id}`} className="text-sm text-sky-300 hover:underline">Автоповтор прохода #{run.repeat_parent_id}</Link>}
             {run.repeat_at && run.status !== "cancelled" && <p className="text-sm text-slate-400">Автоповтор с {new Date(run.repeat_at).toLocaleString("ru-RU")} после завершения прохода</p>}
+            {!!run.repeat_hours && run.status !== "cancelled" && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={!!run.include_new_chats} disabled={busy}
+                  onChange={(e) => void act(e.target.checked ? "include-new-chats" : "fixed-recipients")} />
+                Добавлять новые одобренные чаты этого канала
+              </label>
+            )}
             <div className="h-2 overflow-hidden rounded bg-slate-700">
               <div className="h-full bg-indigo-500" style={{ width: `${runProgress(run)}%` }} />
             </div>
@@ -94,6 +103,8 @@ export default function RunPage() {
               ))}
             </dl>
           </section>
+
+          <RunActivity run={run} />
 
           <section>
             <h2 className="mb-2 font-medium">Рекламные посты прохода</h2>

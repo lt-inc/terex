@@ -234,10 +234,10 @@ func (s *Store) CreateBroadcastRun(ctx context.Context, r domain.BroadcastRun, p
 	defer tx.Rollback(ctx)
 	status := r.Status
 	var id int64
-	err = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_runs(name,status,delay_min,delay_max,started_at,channel_id,repeat_hours,repeat_at)
+	err = tx.QueryRow(ctx, `INSERT INTO news_collector.broadcast_runs(name,status,delay_min,delay_max,started_at,channel_id,repeat_hours,repeat_at,include_new_chats)
  VALUES($1,$2,$3,$4,CASE WHEN $2='running' THEN now() END,$5,$6,
- CASE WHEN $6>0 THEN now()+make_interval(hours=>$6) END) RETURNING id`,
-		r.Name, status, r.DelayMin, r.DelayMax, r.ChannelID, r.RepeatHours).Scan(&id)
+ CASE WHEN $6>0 THEN now()+make_interval(hours=>$6) END,$7) RETURNING id`,
+		r.Name, status, r.DelayMin, r.DelayMax, r.ChannelID, r.RepeatHours, r.IncludeNewChats).Scan(&id)
 	if err != nil {
 		return 0, mapErr(err)
 	}
@@ -263,14 +263,14 @@ const runCols = `r.id, r.name, r.status, r.delay_min, r.delay_max, r.next_at, r.
  count(s.id) FILTER (WHERE s.survived IS TRUE), count(s.id) FILTER (WHERE s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id AND j.left_at IS NULL),
- r.channel_id,r.repeat_hours,r.repeat_at,r.repeat_parent_id`
+ r.channel_id,r.repeat_hours,r.repeat_at,r.repeat_parent_id,r.include_new_chats`
 const runFrom = ` FROM news_collector.broadcast_runs r LEFT JOIN news_collector.broadcast_sends s ON s.run_id=r.id`
 
 func scanRun(r pgx.Row) (domain.BroadcastRun, error) {
 	var x domain.BroadcastRun
 	err := r.Scan(&x.ID, &x.Name, &x.Status, &x.DelayMin, &x.DelayMax, &x.NextAt, &x.StartedAt, &x.FinishedAt, &x.CreatedAt,
 		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.Survived, &x.Deleted, &x.Joins, &x.Active, &x.ChannelID,
-		&x.RepeatHours, &x.RepeatAt, &x.RepeatParentID)
+		&x.RepeatHours, &x.RepeatAt, &x.RepeatParentID, &x.IncludeNewChats)
 	x.Ads = []domain.RunAd{}
 	return x, err
 }
@@ -348,7 +348,7 @@ func (s *Store) SetBroadcastRunStatus(ctx context.Context, id int64, status stri
 const sendCols = `s.id, s.run_id, s.chat_id, c.ref, c.title, s.ad_post_id, p.title, s.status, s.error, COALESCE(s.invite_link,''),
  s.message_id, s.survived, s.checks, s.checked_at, s.sent_at,
  (SELECT count(*) FROM news_collector.ad_joins j WHERE j.send_id=s.id), s.created_at,
- s.first_message_id,s.subscription_channel_id,s.subscription_state,s.subscription_note,s.subscription_retried,s.uncertain,s.userbot_id`
+ s.first_message_id,s.subscription_channel_id,s.subscription_state,s.subscription_note,s.subscription_retried,s.uncertain,s.userbot_id,COALESCE(s.processed_at,s.sent_at),s.moderator_checked`
 const sendFrom = ` FROM news_collector.broadcast_sends s JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
  JOIN news_collector.ad_posts p ON p.id=s.ad_post_id`
 
@@ -356,7 +356,7 @@ func scanSend(r pgx.Row) (domain.BroadcastSend, error) {
 	var x domain.BroadcastSend
 	err := r.Scan(&x.ID, &x.RunID, &x.ChatID, &x.ChatRef, &x.ChatTitle, &x.AdPostID, &x.AdTitle, &x.Status, &x.Error, &x.InviteLink,
 		&x.MessageID, &x.Survived, &x.Checks, &x.CheckedAt, &x.SentAt, &x.Joins, &x.CreatedAt,
-		&x.FirstMessageID, &x.SubscriptionChannelID, &x.SubscriptionState, &x.SubscriptionNote, &x.SubscriptionRetried, &x.Uncertain, &x.UserbotID)
+		&x.FirstMessageID, &x.SubscriptionChannelID, &x.SubscriptionState, &x.SubscriptionNote, &x.SubscriptionRetried, &x.Uncertain, &x.UserbotID, &x.ProcessedAt, &x.ModeratorChecked)
 	return x, err
 }
 
@@ -397,13 +397,18 @@ func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time, userID in
 	defer tx.Rollback(ctx)
 
 	var id int64
-	err = tx.QueryRow(ctx, `SELECT s.id FROM news_collector.broadcast_sends s
+	err = tx.QueryRow(ctx, `WITH turns AS (
+ SELECT COALESCE(channel_id,0) AS channel,max(dispatch_order) AS turn
+ FROM news_collector.broadcast_runs WHERE status='running' GROUP BY COALESCE(channel_id,0)
+ )
+ SELECT s.id FROM news_collector.broadcast_sends s
  JOIN news_collector.broadcast_runs r ON r.id=s.run_id
+ JOIN turns t ON t.channel=COALESCE(r.channel_id,0)
  JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
  WHERE s.status='queued' AND r.status='running' AND (s.userbot_id IS NULL OR s.userbot_id=$2)
  AND NOT EXISTS (SELECT FROM news_collector.userbot_waits WHERE user_id=$2 AND ready_at>$1)
  AND NOT EXISTS (SELECT FROM news_collector.broadcast_sends active WHERE active.chat_id=s.chat_id AND active.status='sending')
- ORDER BY s.userbot_id IS NULL, r.id, s.id LIMIT 1 FOR UPDATE OF s,c SKIP LOCKED`, now, userID).Scan(&id)
+ ORDER BY s.userbot_id IS NULL,t.turn,r.dispatch_order,r.id,s.id LIMIT 1 FOR UPDATE OF s,c SKIP LOCKED`, now, userID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return send, run, false, nil
 	}
@@ -427,6 +432,10 @@ func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time, userID in
 	if err != nil {
 		return send, run, false, err
 	}
+	if _, err = tx.Exec(ctx, `UPDATE news_collector.broadcast_runs
+ SET dispatch_order=nextval('news_collector.broadcast_dispatch_order') WHERE id=$1`, run.ID); err != nil {
+		return send, run, false, err
+	}
 	err = tx.Commit(ctx)
 	return send, run, err == nil, err
 }
@@ -437,21 +446,24 @@ func (s *Store) UserbotDelayed(ctx context.Context, userID int64, now time.Time)
 	return delayed, err
 }
 
-func (s *Store) DelayUserbot(ctx context.Context, userID int64, until time.Time) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO news_collector.userbot_waits VALUES($1,$2)
- ON CONFLICT(user_id) DO UPDATE SET ready_at=greatest(userbot_waits.ready_at,EXCLUDED.ready_at)`, userID, until)
+func (s *Store) DelayUserbot(ctx context.Context, userID int64, until time.Time, reason string) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO news_collector.userbot_waits(user_id,ready_at,reason) VALUES($1,$2,COALESCE(NULLIF($3,''),'telegram'))
+ ON CONFLICT(user_id) DO UPDATE SET ready_at=EXCLUDED.ready_at,
+ reason=CASE WHEN $3='' AND userbot_waits.ready_at>now() AND userbot_waits.reason='bot_api'
+             THEN userbot_waits.reason ELSE EXCLUDED.reason END
+ WHERE userbot_waits.ready_at<=EXCLUDED.ready_at`, userID, until, reason)
 	return err
 }
 
 // RecoverBroadcastSends turns sends interrupted by a restart into failures: the message may or may not
 // have gone out, and sending it again could post it twice.
 func (s *Store) RecoverBroadcastSends(ctx context.Context) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='failed', uncertain=true, error='interrupted by a restart, check the chat before retrying' WHERE status='sending'`)
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='failed', uncertain=true, processed_at=now(), error='interrupted by a restart, check the chat before retrying' WHERE status='sending'`)
 	return tag.RowsAffected(), err
 }
 
 func (s *Store) MarkSendSent(ctx context.Context, id int64, messageID int64, link string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='sent', error='', message_id=$2, invite_link=$3, sent_at=now() WHERE id=$1`, id, messageID, link)
+	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='sent', error='', message_id=$2, invite_link=$3, sent_at=now(), processed_at=now() WHERE id=$1`, id, messageID, link)
 	return err
 }
 
@@ -462,13 +474,13 @@ func (s *Store) SetSendLink(ctx context.Context, id int64, link string) error {
 }
 
 func (s *Store) MarkSendEnded(ctx context.Context, id int64, status, msg string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status=$2, error=$3 WHERE id=$1`, id, status, msg)
+	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status=$2, error=$3, processed_at=now() WHERE id=$1`, id, status, msg)
 	return err
 }
 
 func (s *Store) BlacklistRejectedSend(ctx context.Context, id int64, reason string) error {
 	_, err := s.pool.Exec(ctx, `WITH rejected AS (
- UPDATE news_collector.broadcast_sends SET status='failed',error=$2
+ UPDATE news_collector.broadcast_sends SET status='failed',error=$2,processed_at=now()
  WHERE id=$1 AND status='sending' RETURNING chat_id
  ) UPDATE news_collector.broadcast_chats c SET blacklisted_at=now(),blacklist_reason=$2
  FROM rejected WHERE c.id=rejected.chat_id AND c.blacklisted_at IS NULL`, id, reason)
@@ -498,7 +510,7 @@ func (s *Store) RequeueSend(ctx context.Context, id int64, msg string) error {
 
 // RetryBroadcastSends puts the failed sends of a run back in the queue.
 func (s *Store) RetryBroadcastSends(ctx context.Context, runID int64) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET status='queued', error=''
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET status='queued', error='', processed_at=NULL
  WHERE run_id=$1 AND status='failed' AND message_id IS NULL AND first_message_id IS NULL
  AND EXISTS (SELECT 1 FROM news_collector.broadcast_chats c WHERE c.id=s.chat_id AND c.blacklisted_at IS NULL)
  AND NOT uncertain AND NOT subscription_retried AND subscription_channel_id IS NULL`, runID)

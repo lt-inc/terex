@@ -23,7 +23,13 @@ END $$;
 ALTER TABLE news_collector.userbot_session DROP CONSTRAINT IF EXISTS userbot_session_id_check;
 CREATE TABLE IF NOT EXISTS news_collector.userbot_waits(user_id bigint PRIMARY KEY, ready_at timestamptz NOT NULL);
 ALTER TABLE news_collector.broadcast_sends ADD COLUMN IF NOT EXISTS userbot_id bigint;
+ALTER TABLE news_collector.broadcast_sends ADD COLUMN IF NOT EXISTS processed_at timestamptz;
+ALTER TABLE news_collector.broadcast_sends ADD COLUMN IF NOT EXISTS moderator_checked boolean NOT NULL DEFAULT false;
+ALTER TABLE news_collector.userbot_waits ADD COLUMN IF NOT EXISTS reason text NOT NULL DEFAULT 'pace';
+CREATE SEQUENCE IF NOT EXISTS news_collector.broadcast_dispatch_order;
 ALTER TABLE news_collector.broadcast_runs
+ ADD COLUMN IF NOT EXISTS include_new_chats boolean NOT NULL DEFAULT false,
+ ADD COLUMN IF NOT EXISTS dispatch_order bigint NOT NULL DEFAULT 0,
  ADD COLUMN IF NOT EXISTS repeat_hours integer NOT NULL DEFAULT 0,
  ADD COLUMN IF NOT EXISTS repeat_at timestamptz,
  ADD COLUMN IF NOT EXISTS repeat_parent_id bigint REFERENCES news_collector.broadcast_runs(id);
@@ -70,6 +76,9 @@ CREATE TABLE IF NOT EXISTS news_collector.chat_search_findings(
  source_url text NOT NULL DEFAULT '', phrases text[] NOT NULL DEFAULT '{}', found_at timestamptz NOT NULL,
  status text NOT NULL DEFAULT 'pending', rules text NOT NULL DEFAULT '', rules_url text NOT NULL DEFAULT '',
  PRIMARY KEY(target_id,channel_id));
+ALTER TABLE news_collector.chat_search_findings ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+CREATE INDEX IF NOT EXISTS news_finding_approved_at ON news_collector.chat_search_findings(channel_id,reviewed_at)
+ WHERE status='approved';
 CREATE TABLE IF NOT EXISTS news_collector.chat_search_cooldowns(
  provider text PRIMARY KEY, until_at timestamptz NOT NULL);
 `
@@ -127,6 +136,11 @@ func (s *Store) ReserveSubscription(ctx context.Context, id, accountID, channelI
 	return tag.RowsAffected() == 1, tx.Commit(ctx)
 }
 
+func (s *Store) MarkModeratorChecked(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET moderator_checked=true WHERE id=$1`, id)
+	return err
+}
+
 func (s *Store) SetSubscriptionState(ctx context.Context, id int64, state, note string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends
  SET subscription_state=CASE WHEN subscription_state='subscribed' AND $2='manual' THEN subscription_state ELSE $2 END,
@@ -145,7 +159,7 @@ func (s *Store) ReserveSubscriptionRetry(ctx context.Context, id, moderator int6
 }
 
 func (s *Store) MarkBroadcastUncertain(ctx context.Context, id int64, reason string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET uncertain=true,status='failed',error=$2 WHERE id=$1`, id, reason)
+	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET uncertain=true,status='failed',error=$2,processed_at=now() WHERE id=$1`, id, reason)
 	return err
 }
 
@@ -517,7 +531,7 @@ func (s *Store) ReviewFindings(ctx context.Context, sourceChannel int64, in Find
 				return err
 			}
 		}
-		if _, err = tx.Exec(ctx, `UPDATE news_collector.chat_search_findings SET status=$3,rules=$4,rules_url=$5
+		if _, err = tx.Exec(ctx, `UPDATE news_collector.chat_search_findings SET status=$3,rules=$4,rules_url=$5,reviewed_at=now()
  WHERE target_id=$1 AND channel_id=$2`, id, sourceChannel, status, in.Rules, in.RulesURL); err != nil {
 			return err
 		}

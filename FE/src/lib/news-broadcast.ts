@@ -51,7 +51,9 @@ export const toggleID = (ids: number[], id: number) => ids.includes(id) ? ids.fi
 export const fetchBroadcastRuns = (signal?: AbortSignal) => request<BroadcastRun[]>(`${base}/runs`, { signal });
 export const fetchBroadcastRun = (id: number, signal?: AbortSignal) => request<BroadcastRunDetail>(`${base}/runs/${id}`, { signal });
 export const createBroadcastRun = (input: BroadcastRunInput) => request<BroadcastRun>(`${base}/runs`, json("POST", input));
-export const controlBroadcastRun = (id: number, action: "pause" | "resume" | "cancel" | "retry" | "stop-repeat") =>
+export type BroadcastRunAction = "pause" | "resume" | "cancel" | "retry" | "stop-repeat" | "include-new-chats" | "fixed-recipients";
+
+export const controlBroadcastRun = (id: number, action: BroadcastRunAction) =>
   request<BroadcastRun>(`${base}/runs/${id}/${action}`, json("POST", {}));
 
 // ---- display helpers ----

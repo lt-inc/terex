@@ -215,6 +215,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	secondID := *second.UserbotID
 	_, err = s.pool.Exec(ctx, `DELETE FROM news_collector.broadcast_runs WHERE id=$1`, overlap)
 	must(err)
+	must(s.MarkModeratorChecked(ctx, send.ID))
 	must(s.RecordFirstBroadcastReceipt(ctx, send.ID, 76))
 	reserved, err := s.ReserveSubscription(ctx, send.ID, 1000, 3000000000, c1.ModeratorID, false)
 	must(err)
@@ -234,7 +235,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 	must(s.SetSendLink(ctx, send.ID, "https://t.me/+SEND1"))
 	must(s.MarkSendSent(ctx, send.ID, 77, "https://t.me/+SEND1"))
-	must(s.DelayUserbot(ctx, secondID, now.Add(3*time.Hour)))
+	must(s.DelayUserbot(ctx, secondID, now.Add(3*time.Hour), "telegram"))
 	must(s.RequeueSend(ctx, second.ID, "Telegram requested a delay"))
 	if _, _, ok, err = s.ClaimBroadcastSend(ctx, now.Add(2*time.Hour), secondID); err != nil || ok {
 		t.Fatalf("the delayed userbot must wait: ok=%v err=%v", ok, err)
@@ -332,24 +333,77 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if done, err := s.FinishRunIfDone(ctx, runID); err != nil || !done {
 		t.Fatalf("finish after retry: %v %v", done, err)
 	}
+	must(s.SetBroadcastAutoAdd(ctx, runID, true))
+	_, err = s.ImportFindings(ctx, []Finding{
+		{Ref: "@approved_auto", ChannelID: chID, Source: "manual", FoundAt: now, Phrases: []string{}},
+		{Ref: "@approved_blocked", ChannelID: chID, Source: "manual", FoundAt: now, Phrases: []string{}},
+		{Ref: "@pending_auto", ChannelID: chID, Source: "manual", FoundAt: now, Phrases: []string{}},
+	})
+	must(err)
+	found, err := s.Findings(ctx, chID, 0)
+	must(err)
+	for _, f := range found {
+		if f.Ref == "@approved_auto" || f.Ref == "@approved_blocked" {
+			must(s.ReviewFindings(ctx, chID, FindingReview{IDs: []int64{f.ID}, Approve: true, AllChannels: true}))
+		}
+	}
+	_, err = s.pool.Exec(ctx, `UPDATE news_collector.broadcast_chats SET blacklisted_at=now() WHERE ref='@approved_blocked'`)
+	must(err)
 	at := now.Add(4 * time.Hour)
 	must(s.QueueRepeatedBroadcast(ctx, at))
 	must(s.QueueRepeatedBroadcast(ctx, at))
 	runs, err = s.BroadcastRuns(ctx, 10)
 	must(err)
-	if len(runs) != 2 || runs[0].RepeatParentID == nil || *runs[0].RepeatParentID != runID || runs[0].Total != 1 {
+	if len(runs) != 2 || runs[0].RepeatParentID == nil || *runs[0].RepeatParentID != runID || runs[0].Total != 2 {
 		t.Fatalf("expected one repeat for the chat outside cooldown: %+v", runs)
 	}
 	repeated, err := s.BroadcastSends(ctx, runs[0].ID)
 	must(err)
-	if len(repeated) != 1 || repeated[0].ChatID != c2.ID || repeated[0].UserbotID != nil {
+	if len(repeated) != 2 || repeated[0].ChatID != c2.ID || repeated[0].UserbotID != nil ||
+		repeated[1].ChatRef != "@approved_auto" || repeated[1].AdPostID != adID {
 		t.Fatalf("incorrect repeated recipient: %+v", repeated)
 	}
 	must(s.StopBroadcastRepeat(ctx, runID))
 	got, err = s.BroadcastRun(ctx, runID)
 	must(err)
-	if got.RepeatAt != nil || got.RepeatHours != 0 {
+	if got.RepeatAt != nil || got.RepeatHours != 0 || got.IncludeNewChats {
 		t.Fatalf("repeat remains active: %+v", got)
+	}
+
+	// An eligible small pass gets the next turn before the earlier pass finishes its queue.
+	var otherChannel, otherAd int64
+	must(s.pool.QueryRow(ctx, `INSERT INTO news_collector.channels(title,chat_id) VALUES('Other channel','@ours_other') RETURNING id`).Scan(&otherChannel))
+	must(s.pool.QueryRow(ctx, `INSERT INTO news_collector.ad_posts(channel_id,title,html,invite_link)
+ VALUES($1,'Ad B','hi','https://t.me/+ADVERTB') RETURNING id`, otherChannel).Scan(&otherAd))
+	otherRun, err := s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "small pass", ChannelID: &otherChannel,
+		Status: domain.RunRunning, DelayMin: 5, DelayMax: 10}, []SendPlan{{c1.ID, otherAd}})
+	must(err)
+	_, firstTurn, ok, err := s.ClaimBroadcastSend(ctx, at, 2001)
+	must(err)
+	if !ok || firstTurn.ID != runs[0].ID {
+		t.Fatalf("the earlier repeated pass must receive the first turn: %+v", firstTurn)
+	}
+	_, nextTurn, ok, err := s.ClaimBroadcastSend(ctx, at, 2002)
+	must(err)
+	if !ok || nextTurn.ID != otherRun {
+		t.Fatalf("the other channel must receive the next turn: %+v", nextTurn)
+	}
+
+	must(s.DelayUserbot(ctx, 2003, at.Add(time.Minute), "bot_api"))
+	activity, err := s.BroadcastActivities(ctx, at)
+	must(err)
+	activeRuns := map[int64]int64{}
+	sharedWait := false
+	for _, a := range activity {
+		if a.RunID != nil {
+			activeRuns[a.UserID] = *a.RunID
+		}
+		if a.UserID == 2003 && a.PauseReason == "bot_api" && a.PauseUntil != nil {
+			sharedWait = true
+		}
+	}
+	if activeRuns[2001] != firstTurn.ID || activeRuns[2002] != otherRun || !sharedWait {
+		t.Fatal("activity panel must show both active passes and the shared Bot API wait")
 	}
 
 	// An existing chat remains bound to its history.
