@@ -218,16 +218,16 @@ func TestAdminComment(t *testing.T) {
 	if wantComment(0, 0) || !wantComment(10, 0.099) || wantComment(10, 0.1) || !wantComment(100, 0.999) {
 		t.Error("wantComment must ask for about rate % of drafts and never at rate 0")
 	}
-	if got := commentLine("  «**Ну наконец-то**,\nдождались!» ", "ru", true); got != "💬 **От админа:** __Ну наконец-то, дождались!__" {
+	if got := commentLine("  💬 **От админа:** *Ну наконец-то,\nдождались!* "); got != "Ну наконец-то, дождались!" {
 		t.Errorf("ru line: %q", got)
 	}
-	if got := commentLine("Finally.", "en", false); got != "**Admin:** __Finally.__" {
+	if got := commentLine("Finally."); got != "Finally." {
 		t.Errorf("en line: %q", got)
 	}
-	if commentLine(" \"\" ", "ru", true) != "" {
+	if commentLine(" \"\" ") != "" {
 		t.Error("an empty remark must add nothing")
 	}
-	if n := len([]rune(commentLine(strings.Repeat("я", 500), "ru", false))); n > commentMaxRunes+20 {
+	if n := len([]rune(commentLine(strings.Repeat("я", 500)))); n > commentMaxRunes+20 {
 		t.Errorf("remark must be capped, got %d runes", n)
 	}
 
