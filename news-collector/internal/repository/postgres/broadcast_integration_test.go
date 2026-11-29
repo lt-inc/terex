@@ -346,6 +346,22 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if data, err := s.UserbotSession(ctx, 2); err != nil || string(data) != "another account" {
 		t.Fatalf("second session was changed: %q %v", data, err)
 	}
+	if count, err := s.InitUserbotSlots(ctx, 1); err != nil || count != 2 {
+		t.Fatalf("slot initialization did not preserve existing account: %d %v", count, err)
+	}
+	_, err = s.InitUserbotSlots(ctx, 12)
+	must(err)
+	if slot, err := s.AllocateUserbotSlot(ctx, nil); err != nil || slot != 13 {
+		t.Fatalf("could not allocate slot beyond former limit: %d %v", slot, err)
+	}
+	slot, err := s.AllocateUserbotSlot(ctx, []byte("sealed import"))
+	must(err)
+	if data, err := s.UserbotSession(ctx, slot); err != nil || string(data) != "sealed import" {
+		t.Fatalf("import and slot were not persisted together: %v", err)
+	}
+	if count, err := s.InitUserbotSlots(ctx, 3); err != nil || count != slot {
+		t.Fatalf("the expanded pool did not survive initialization: %d %v", count, err)
+	}
 	if _, err := s.UserbotSession(ctx, 1); err == nil {
 		t.Fatal("the session must be gone")
 	}

@@ -36,9 +36,33 @@ CREATE INDEX IF NOT EXISTS news_broadcast_sends_status ON news_collector.broadca
 ALTER TABLE news_collector.ad_joins ADD COLUMN IF NOT EXISTS send_id bigint REFERENCES news_collector.broadcast_sends(id) ON DELETE SET NULL;
 CREATE TABLE IF NOT EXISTS news_collector.userbot_session(
  id integer PRIMARY KEY CONSTRAINT userbot_slot_positive CHECK (id > 0), data bytea NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS news_collector.userbot_pool(
+ singleton boolean PRIMARY KEY CHECK(singleton), slot_count integer NOT NULL CHECK(slot_count > 0));
 `
 
 // ---- userbot session ----
+
+func (s *Store) InitUserbotSlots(ctx context.Context, initial int) (int, error) {
+	var count int
+	err := s.pool.QueryRow(ctx, `INSERT INTO news_collector.userbot_pool(singleton, slot_count)
+ SELECT true, greatest($1, coalesce(max(id), 0)) FROM news_collector.userbot_session
+ ON CONFLICT(singleton) DO UPDATE SET slot_count=greatest(userbot_pool.slot_count, excluded.slot_count)
+ RETURNING slot_count`, initial).Scan(&count)
+	return count, err
+}
+
+// AllocateUserbotSlot stores an imported session together with its slot, if one was supplied.
+func (s *Store) AllocateUserbotSlot(ctx context.Context, sealed []byte) (int, error) {
+	var id int
+	err := s.pool.QueryRow(ctx, `WITH allocated AS (
+ UPDATE news_collector.userbot_pool SET slot_count=slot_count+1 WHERE singleton RETURNING slot_count
+ ), imported AS (
+ INSERT INTO news_collector.userbot_session(id,data)
+ SELECT slot_count,$1::bytea FROM allocated WHERE $1::bytea IS NOT NULL
+ )
+ SELECT slot_count FROM allocated`, sealed).Scan(&id)
+	return id, err
+}
 
 func (s *Store) UserbotSession(ctx context.Context, slot int) ([]byte, error) {
 	var data []byte

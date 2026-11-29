@@ -13,6 +13,7 @@ import (
 
 func registerBroadcast(api *http.ServeMux, a *API) {
 	api.HandleFunc("GET /api/broadcast/userbot", a.userbotStatus)
+	api.HandleFunc("POST /api/broadcast/userbot/slots", a.addUserbotSlot)
 	api.HandleFunc("POST /api/broadcast/userbot/login", a.userbotLogin)
 	api.HandleFunc("POST /api/broadcast/userbot/code", a.userbotCode)
 	api.HandleFunc("POST /api/broadcast/userbot/password", a.userbotPassword)
@@ -46,6 +47,28 @@ func userbotSlot(r *http.Request) int {
 		return slot
 	}
 	return 1
+}
+
+func (a *API) addUserbotSlot(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Session        []byte `json:"session"`
+		Phone          string `json:"phone"`
+		ExpectedUserID int64  `json:"expected_user_id"`
+	}
+	if err := decode(r, &in); err != nil {
+		a.badBody(w, errors.New("не удалось прочитать файл сессии"))
+		return
+	}
+	if len(in.Session) == 0 && (in.Phone != "" || in.ExpectedUserID != 0) {
+		a.badBody(w, errors.New("выберите непустой файл .session"))
+		return
+	}
+	slot, err := a.Svc.AddUserbot(r.Context(), in.Session, in.Phone, in.ExpectedUserID)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 201, map[string]int{"slot": slot})
 }
 
 func (a *API) userbotStatus(w http.ResponseWriter, r *http.Request) {

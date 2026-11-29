@@ -14,6 +14,8 @@ const base = "/news/broadcast";
 const json = (method: string, data: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
 export const fetchUserbot = (signal?: AbortSignal, slot = 1) => request<UserbotStatus>(`${base}/userbot?slot=${slot}`, { signal });
+export const addUserbotSlot = (input: { session?: string; phone?: string; expected_user_id?: number } = {}) =>
+  request<{ slot: number }>(`${base}/userbot/slots`, json("POST", input));
 export const userbotLogin = (phone: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/login?slot=${slot}`, json("POST", { phone }));
 export const userbotCode = (code: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/code?slot=${slot}`, json("POST", { code }));
 export const userbotPassword = (password: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/password?slot=${slot}`, json("POST", { password }));

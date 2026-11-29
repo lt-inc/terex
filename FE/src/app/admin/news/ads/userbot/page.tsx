@@ -3,10 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 import NewsNav from "@/components/news/NewsNav";
 import AdsNav from "@/components/news/AdsNav";
 import ConfirmAction from "@/components/ui/ConfirmAction";
-import { USERBOT_STATE_LABEL, fetchUserbot, userbotCode, userbotLogin, userbotLogout, userbotPassword } from "@/lib/news-broadcast";
+import { addUserbotSlot, USERBOT_STATE_LABEL, fetchUserbot, userbotCode, userbotLogin, userbotLogout, userbotPassword } from "@/lib/news-broadcast";
 import type { UserbotStatus } from "@/types/broadcast";
 
 const input = "w-full max-w-xs rounded-lg border border-slate-600 bg-slate-700 px-3 py-2 text-sm";
+const maxSessionBytes = 512 * 1024;
 const primary = "rounded-lg bg-indigo-600 px-4 py-2 text-sm text-white hover:bg-indigo-500 disabled:opacity-40";
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -23,6 +24,15 @@ const deliveryHints = new Map([
   ["fragment", "Telegram направил код через Fragment. Откройте Fragment для этого номера."],
   ["firebase_sms", "Telegram выбрал SMS через Firebase. Для этого способа нужно официальное мобильное приложение Telegram."],
 ]);
+
+function sessionBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Не удалось прочитать файл .session."));
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
+    reader.readAsDataURL(file);
+  });
+}
 
 export default function UserbotPage() {
   const [st, setSt] = useState<UserbotStatus | null>(null);
@@ -67,6 +77,56 @@ export default function UserbotPage() {
     }
   }
 
+  async function addAccount(form?: HTMLFormElement) {
+    setBusy(true);
+    setError("");
+    try {
+      let input: Parameters<typeof addUserbotSlot>[0] = undefined;
+      if (form) {
+        const data = new FormData(form);
+        const file = data.get("session");
+        if (!(file instanceof File) || file.size === 0 || file.size > maxSessionBytes) {
+          throw new Error("Выберите файл .session размером до 512 КБ.");
+        }
+        const details = data.get("details");
+        let expectedPhone = String(data.get("expectedPhone") ?? "").trim();
+        let userID: number | undefined;
+        if (details instanceof File && details.size > 0) {
+          if (details.size > 64 * 1024) throw new Error("Файл JSON должен быть меньше 64 КБ.");
+          let metadata: { phone?: unknown; user_id?: unknown } | null;
+          try {
+            metadata = JSON.parse(await details.text());
+          } catch {
+            throw new Error("Не удалось разобрать файл JSON.");
+          }
+          if (!expectedPhone && ["string", "number"].includes(typeof metadata?.phone)) {
+            expectedPhone = String(metadata?.phone);
+          }
+          const id = Number(metadata?.user_id);
+          if (Number.isSafeInteger(id) && id > 0) userID = id;
+        }
+        if (!expectedPhone) {
+          expectedPhone = file.name.match(/^(\+?[0-9]{7,15})\.session$/i)?.[1] ?? "";
+        }
+        if (!expectedPhone) throw new Error("Укажите номер Telegram в международном формате.");
+        input = { session: await sessionBase64(file), phone: expectedPhone, expected_user_id: userID };
+      }
+      const { slot: newSlot } = await addUserbotSlot(input);
+      form?.reset();
+      setSlots((count) => Math.max(count, newSlot));
+      setSt(null);
+      setPhone("");
+      setCode("");
+      setPassword("");
+      setConfirmLogout(false);
+      setSlot(newSlot);
+    } catch (e) {
+      setError(msg(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const state = st?.state ?? "connecting";
   const delivery = st?.code_delivery ?? "";
   const canEnterCode = delivery !== "email_setup" && delivery !== "firebase_sms";
@@ -85,6 +145,32 @@ export default function UserbotPage() {
         </select>
         {st && <span className="text-slate-400">Готово к рассылке · {st.ready_count ?? Number(st.state === "ready")}</span>}
       </label>
+      {state !== "disabled" && st && (
+        <div className="flex max-w-2xl flex-col items-start gap-3">
+          <button type="button" className={primary} disabled={busy} onClick={() => void addAccount()}>
+            Добавить слот
+          </button>
+          <details className="w-full rounded-xl border border-slate-700 bg-slate-800/60 p-4">
+            <summary className="cursor-pointer text-sm font-medium">Подключить аккаунт из файла</summary>
+            <form className="mt-3 flex flex-col gap-3" onSubmit={(e) => {
+              e.preventDefault();
+              void addAccount(e.currentTarget);
+            }}>
+              <label className="text-sm">Файл Telethon .session
+                <input name="session" type="file" accept=".session" className={input + " mt-1 block"} required disabled={busy} />
+              </label>
+              <label className="text-sm">Сопутствующий JSON (необязательно)
+                <input name="details" type="file" accept=".json,application/json" className={input + " mt-1 block"} disabled={busy} />
+              </label>
+              <label className="text-sm">Номер телефона аккаунта
+                <input name="expectedPhone" type="tel" inputMode="tel" className={input + " mt-1 block"} placeholder="+79991234567" disabled={busy} />
+              </label>
+              <p className="text-xs text-slate-400">Номер можно взять из JSON или имени файла. Terex сверит его с ответом Telegram и сохранит сессию в зашифрованном виде.</p>
+              <div><button type="submit" className={primary} disabled={busy}>Подключить через файл</button></div>
+            </form>
+          </details>
+        </div>
+      )}
       {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       <section className="flex max-w-2xl flex-col gap-4 rounded-xl border border-slate-700 bg-slate-800/60 p-4">
         <div>

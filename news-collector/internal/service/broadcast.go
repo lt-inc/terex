@@ -31,12 +31,6 @@ type UserBot interface {
 	Exists(ctx context.Context, ref string, id int) (bool, error)
 }
 
-// WithUserbot enables the broadcast. Without it the panel shows the userbot as not configured.
-func (s *Service) WithUserbot(b UserBot) *Service {
-	s.userbots = append(s.userbots, b)
-	return s
-}
-
 const (
 	maxBroadcastChats = 2000
 	maxKeywords       = 20
@@ -54,13 +48,14 @@ const (
 // ---- userbot account ----
 
 func (s *Service) UserbotStatus(slot int) userbot.Status {
+	pool := s.userbots.snapshot()
 	status := userbot.Status{State: userbot.StateDisabled}
-	if slot >= 1 && slot <= len(s.userbots) {
-		status = s.userbots[slot-1].Status()
+	if slot >= 1 && slot <= len(pool) {
+		status = pool[slot-1].Status()
 	}
-	status.Slots = len(s.userbots)
+	status.Slots = len(pool)
 	ready := map[int64]bool{}
-	for _, bot := range s.userbots {
+	for _, bot := range pool {
 		if b := bot.Status(); b.State == userbot.StateReady && b.UserID > 0 {
 			ready[b.UserID] = true
 		}
@@ -70,10 +65,11 @@ func (s *Service) UserbotStatus(slot int) userbot.Status {
 }
 
 func (s *Service) botForSlot(slot int) (UserBot, error) {
-	if slot < 1 || slot > len(s.userbots) || !s.userbots[slot-1].Configured() {
+	pool := s.userbots.snapshot()
+	if slot < 1 || slot > len(pool) || !pool[slot-1].Configured() {
 		return nil, fmt.Errorf("%w: the userbot is not configured (USERBOT_API_ID and USERBOT_API_HASH)", domain.ErrInvalid)
 	}
-	return s.userbots[slot-1], nil
+	return pool[slot-1], nil
 }
 
 func userbotError(err error) error {
@@ -523,7 +519,7 @@ func (s *Service) ControlBroadcastRun(ctx context.Context, id int64, action stri
 // RunBroadcast sends one advert at a time, with a random pause between sends, and checks afterwards
 // whether the adverts survived. It runs until the context ends.
 func (s *Service) RunBroadcast(ctx context.Context) {
-	if len(s.userbots) == 0 || !s.userbots[0].Configured() {
+	if pool := s.userbots.snapshot(); len(pool) == 0 || !pool[0].Configured() {
 		return
 	}
 	if n, err := s.store.RecoverBroadcastSends(ctx); err != nil {
@@ -548,18 +544,19 @@ func (s *Service) RunBroadcast(ctx context.Context) {
 				s.log.Warn("broadcast: could not schedule repeated pass", "err", err)
 			}
 		}
+		pool := s.userbots.snapshot()
 		ready := make(map[int]int64)
 		seen := make(map[int64]bool)
-		for i, bot := range s.userbots {
+		for i, bot := range pool {
 			if status := bot.Status(); status.State == userbot.StateReady && status.UserID > 0 && !seen[status.UserID] {
 				ready[i], seen[status.UserID] = status.UserID, true
 			}
 		}
 		s.checkStep(ctx)
-		for n := 0; n < len(s.userbots); n++ {
-			i := (cursor + n) % len(s.userbots)
-			if id := ready[i]; id > 0 && s.broadcastStep(ctx, s.userbots[i], id) {
-				cursor = (i + 1) % len(s.userbots)
+		for n := 0; n < len(pool); n++ {
+			i := (cursor + n) % len(pool)
+			if id := ready[i]; id > 0 && s.broadcastStep(ctx, pool[i], id) {
+				cursor = (i + 1) % len(pool)
 				break
 			}
 		}
@@ -909,7 +906,7 @@ func (s *Service) checkStep(ctx context.Context) {
 	bots := make(map[int64]UserBot)
 	var ids []int64
 	var legacyID int64
-	for slot, bot := range s.userbots {
+	for slot, bot := range s.userbots.snapshot() {
 		status := bot.Status()
 		if status.State != userbot.StateReady || status.UserID <= 0 || bots[status.UserID] != nil {
 			continue
