@@ -72,6 +72,7 @@ type Service struct {
 	site             SiteConfig
 	defaultBot       string // TELEGRAM_BOT_TOKEN: the shared bot of every channel without its own token
 	userbots         userbotPool
+	broadcastInvites sync.Map // SHA-256 of the Bot API token -> *broadcastInviteGate
 	chatSearch       discovery.Searcher
 }
 

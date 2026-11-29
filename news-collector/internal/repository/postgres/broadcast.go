@@ -343,11 +343,6 @@ func (s *Store) SetBroadcastRunStatus(ctx context.Context, id int64, status stri
 	return nil
 }
 
-func (s *Store) SetBroadcastRunNext(ctx context.Context, id int64, at time.Time) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_runs SET next_at=$2 WHERE id=$1`, id, at)
-	return err
-}
-
 // ---- sends ----
 
 const sendCols = `s.id, s.run_id, s.chat_id, c.ref, c.title, s.ad_post_id, p.title, s.status, s.error, COALESCE(s.invite_link,''),
@@ -391,27 +386,48 @@ func (s *Store) BroadcastSend(ctx context.Context, id int64) (domain.BroadcastSe
 	return x, mapErr(err)
 }
 
-// ClaimBroadcastSend takes the next queued send of a running run whose pause is over and marks it
-// 'sending'. ok is false when there is nothing to do.
+// ClaimBroadcastSend assigns one eligible send. Workers skip locked sends and their chats.
 func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time, userID int64) (domain.BroadcastSend, domain.BroadcastRun, bool, error) {
-	var id, runID int64
-	err := s.pool.QueryRow(ctx, `UPDATE news_collector.broadcast_sends SET status='sending',userbot_id=$2 WHERE id=(
- SELECT s.id FROM news_collector.broadcast_sends s JOIN news_collector.broadcast_runs r ON r.id=s.run_id
- WHERE s.status='queued' AND r.status='running' AND (r.next_at IS NULL OR r.next_at<=$1)
- AND (s.userbot_id IS NULL OR s.userbot_id=$2)
+	var send domain.BroadcastSend
+	var run domain.BroadcastRun
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return send, run, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	var id int64
+	err = tx.QueryRow(ctx, `SELECT s.id FROM news_collector.broadcast_sends s
+ JOIN news_collector.broadcast_runs r ON r.id=s.run_id
+ JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
+ WHERE s.status='queued' AND r.status='running' AND (s.userbot_id IS NULL OR s.userbot_id=$2)
  AND NOT EXISTS (SELECT FROM news_collector.userbot_waits WHERE user_id=$2 AND ready_at>$1)
- ORDER BY r.id, s.id LIMIT 1 FOR UPDATE OF s SKIP LOCKED) RETURNING id, run_id`, now, userID).Scan(&id, &runID)
+ AND NOT EXISTS (SELECT FROM news_collector.broadcast_sends active WHERE active.chat_id=s.chat_id AND active.status='sending')
+ ORDER BY s.userbot_id IS NULL, r.id, s.id LIMIT 1 FOR UPDATE OF s,c SKIP LOCKED`, now, userID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.BroadcastSend{}, domain.BroadcastRun{}, false, nil
+		return send, run, false, nil
 	}
 	if err != nil {
-		return domain.BroadcastSend{}, domain.BroadcastRun{}, false, err
+		return send, run, false, err
 	}
-	send, err := s.BroadcastSend(ctx, id)
+
+	// Re-read the active sends after taking the chat lock. The initial SELECT may have started
+	// before a different worker committed its claim for this chat.
+	err = tx.QueryRow(ctx, `UPDATE news_collector.broadcast_sends s SET status='sending',userbot_id=$2
+ FROM news_collector.broadcast_runs r WHERE s.id=$1 AND r.id=s.run_id AND r.status='running'
+ AND NOT EXISTS (SELECT FROM news_collector.broadcast_sends active WHERE active.chat_id=s.chat_id AND active.status='sending')
+ RETURNING r.id,r.channel_id,r.delay_min,r.delay_max`, id, userID).Scan(&run.ID, &run.ChannelID, &run.DelayMin, &run.DelayMax)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return send, run, false, nil
+	}
 	if err != nil {
-		return send, domain.BroadcastRun{}, false, err
+		return send, run, false, err
 	}
-	run, err := s.BroadcastRun(ctx, runID)
+	send, err = scanSend(tx.QueryRow(ctx, `SELECT `+sendCols+sendFrom+` WHERE s.id=$1`, id))
+	if err != nil {
+		return send, run, false, err
+	}
+	err = tx.Commit(ctx)
 	return send, run, err == nil, err
 }
 
@@ -469,7 +485,14 @@ func (s *Store) RestoreBlacklistedChat(ctx context.Context, id int64) error {
 }
 
 func (s *Store) RequeueSend(ctx context.Context, id int64, msg string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='queued', error=$2 WHERE id=$1`, id, msg)
+	_, err := s.pool.Exec(ctx, `WITH owning_run AS (
+ SELECT r.status FROM news_collector.broadcast_runs r
+ JOIN news_collector.broadcast_sends s ON s.run_id=r.id WHERE s.id=$1 FOR SHARE OF r
+ )
+ UPDATE news_collector.broadcast_sends s
+ SET status=CASE WHEN r.status='cancelled' THEN 'skipped' ELSE 'queued' END,
+     error=CASE WHEN r.status='cancelled' THEN 'run cancelled' ELSE $2 END
+ FROM owning_run r WHERE s.id=$1 AND s.status='sending'`, id, msg)
 	return err
 }
 

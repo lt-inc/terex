@@ -167,7 +167,7 @@ export default function RunsPage() {
           </fieldset>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm">
-              <span className="mb-1 block text-slate-300">Пауза между отправками: от, сек</span>
+              <span className="mb-1 block text-slate-300">Пауза на аккаунт · от, сек</span>
               <input type="number" min={5} max={3600} className={input} value={delayMin} onChange={(e) => setDelayMin(Number(e.target.value) || 0)} />
             </label>
             <label className="text-sm">
