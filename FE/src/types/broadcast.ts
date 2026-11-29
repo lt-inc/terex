@@ -11,6 +11,7 @@ export interface UserbotStatus {
   name?: string;
   user_id?: number;
   last_error?: string;
+  code_delivery?: string;
 }
 
 export interface BroadcastChat {
