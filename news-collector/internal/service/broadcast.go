@@ -755,11 +755,11 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		}
 		log.Info("broadcast moderator needs review", "moderator_id", chat.ModeratorID, "reason", reason)
 	}
-	subscribe := func(g *userbot.SubscriptionGate) error {
+	subscribe := func(ctx context.Context, g *userbot.SubscriptionGate) error {
 		if err := s.checkBroadcastBeforeSend(ctx, send.ID); err != nil {
 			return err
 		}
-		log.Info("broadcast moderator gate verified", "moderator_id", chat.ModeratorID, "channel_id", g.ChannelID)
+		log.Info("broadcast moderator gate verified", "moderator_id", chat.ModeratorID, "channel_id_known", g.ChannelID > 0)
 		ok, err := s.store.ReserveSubscription(ctx, send.ID, g.AccountID, g.ChannelID, chat.ModeratorID, g.Joined)
 		if err != nil {
 			return err
@@ -770,8 +770,14 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		if err = g.Subscribe(ctx); err != nil {
 			return err
 		}
-		if err := s.store.SetSubscriptionState(bg, send.ID, "subscribed", ""); err != nil {
+		// Record the result even if the verification window expired after Telegram
+		// accepted the subscription. The repeat send still uses the original deadline.
+		ok, err = s.store.ConfirmSubscription(bg, send.ID, g.AccountID, g.ChannelID)
+		if err != nil {
 			return err
+		}
+		if !ok {
+			return errors.New("subscription reservation changed")
 		}
 		log.Info("broadcast moderator subscription confirmed", "moderator_id", chat.ModeratorID, "channel_id", g.ChannelID)
 		return nil
@@ -793,7 +799,10 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 			return 0, true
 		}
 		if gate != nil {
-			if err = subscribe(gate); err != nil {
+			gateCtx, cancel := context.WithDeadline(ctx, gate.Deadline)
+			err = subscribe(gateCtx, gate)
+			cancel()
+			if err != nil {
 				manualGate("Telegram не подтвердил подписку или достигнут лимит подписок.")
 				end(domain.SendFailed, "mandatory subscription was not confirmed")
 				if errors.As(err, &flood) {
@@ -895,7 +904,9 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 				}
 				return 0, true
 			}
-			if err := subscribe(gate); err != nil {
+			gateCtx, cancel := context.WithDeadline(ctx, gate.Deadline)
+			defer cancel()
+			if err := subscribe(gateCtx, gate); err != nil {
 				manualGate("Telegram не подтвердил подписку или достигнут лимит подписок.")
 				end(domain.SendFailed, "mandatory subscription was not confirmed")
 				if errors.As(err, &flood) {
@@ -903,11 +914,11 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 				}
 				return 0, true
 			}
-			if err := s.checkBroadcastBeforeSend(ctx, send.ID); err != nil {
+			if err := s.checkBroadcastBeforeSend(gateCtx, send.ID); err != nil {
 				end(domain.SendSkipped, err.Error())
 				return 0, false
 			}
-			ok, err := s.store.ReserveSubscriptionRetry(ctx, send.ID, chat.ModeratorID)
+			ok, err := s.store.ReserveSubscriptionRetry(gateCtx, send.ID, chat.ModeratorID)
 			if err != nil || !ok {
 				manualGate("Проход или чат изменился, либо право на повтор уже использовано.")
 				end(domain.SendSkipped, "subscription retry is no longer allowed")
@@ -915,7 +926,7 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 			}
 			log.Info("broadcast moderator retry started", "moderator_id", chat.ModeratorID)
 			// Use a fresh Telegram random ID for this intentional resend, keeping the attribution link.
-			msgID, err = bot.SendJoined(ctx, info, text, img)
+			msgID, err = bot.SendJoined(gateCtx, info, text, img)
 			if err != nil || msgID <= 0 {
 				manualGate("Повторная отправка не подтверждена.")
 				if userbot.IsDefiniteWriteRejection(err) {

@@ -123,10 +123,11 @@ func (s *Store) ReserveSubscription(ctx context.Context, id, accountID, channelI
 		}
 	}
 	tag, err := tx.Exec(ctx, `UPDATE news_collector.broadcast_sends s
- SET subscription_state='joining',subscription_channel_id=$2,subscription_account_id=$3,
+ SET subscription_state='joining',subscription_channel_id=NULLIF($2::bigint,0),subscription_account_id=$3,
  subscription_reserved_at=CASE WHEN NOT $4 THEN now() END
  FROM news_collector.broadcast_runs r,news_collector.broadcast_chats c,news_collector.ad_posts a
- WHERE s.id=$1 AND s.status='sending' AND s.subscription_channel_id IS NULL
+ WHERE s.id=$1 AND s.status='sending' AND s.userbot_id=$3
+ AND s.subscription_channel_id IS NULL AND s.subscription_account_id IS NULL
  AND r.id=s.run_id AND r.status='running' AND c.id=s.chat_id AND c.enabled AND c.blacklisted_at IS NULL AND c.subscription_moderator_id=$5
  AND a.id=s.ad_post_id AND a.status<>'revoked' AND (r.channel_id IS NULL OR r.channel_id=a.channel_id)
  AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels WHERE chat_id=c.id AND channel_id=a.channel_id))`, id, channelID, accountID, already, moderator)
@@ -134,6 +135,14 @@ func (s *Store) ReserveSubscription(ctx context.Context, id, accountID, channelI
 		return false, err
 	}
 	return tag.RowsAffected() == 1, tx.Commit(ctx)
+}
+
+func (s *Store) ConfirmSubscription(ctx context.Context, id, accountID, channelID int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends
+ SET subscription_channel_id=$3,subscription_state='subscribed',subscription_note=''
+ WHERE id=$1 AND subscription_account_id=$2 AND userbot_id=$2 AND subscription_state='joining'
+ AND $3::bigint>0 AND (subscription_channel_id IS NULL OR subscription_channel_id=$3)`, id, accountID, channelID)
+	return tag.RowsAffected() == 1, err
 }
 
 func (s *Store) MarkModeratorChecked(ctx context.Context, id int64) error {
@@ -151,7 +160,7 @@ func (s *Store) SetSubscriptionState(ctx context.Context, id int64, state, note 
 func (s *Store) ReserveSubscriptionRetry(ctx context.Context, id, moderator int64) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET subscription_retried=true
  FROM news_collector.broadcast_runs r,news_collector.broadcast_chats c,news_collector.ad_posts a
- WHERE s.id=$1 AND s.status='sending' AND s.subscription_state='subscribed' AND NOT s.subscription_retried
+ WHERE s.id=$1 AND s.status='sending' AND s.subscription_state='subscribed' AND s.subscription_channel_id IS NOT NULL AND NOT s.subscription_retried
  AND r.id=s.run_id AND r.status='running' AND c.id=s.chat_id AND c.enabled AND c.blacklisted_at IS NULL AND c.subscription_moderator_id=$2
  AND a.id=s.ad_post_id AND a.status<>'revoked' AND (r.channel_id IS NULL OR r.channel_id=a.channel_id)
  AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels WHERE chat_id=c.id AND channel_id=a.channel_id))`, id, moderator)

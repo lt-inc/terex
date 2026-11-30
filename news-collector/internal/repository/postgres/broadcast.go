@@ -513,7 +513,7 @@ func (s *Store) RetryBroadcastSends(ctx context.Context, runID int64) (int64, er
 	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET status='queued', error='', processed_at=NULL
  WHERE run_id=$1 AND status='failed' AND message_id IS NULL AND first_message_id IS NULL
  AND EXISTS (SELECT 1 FROM news_collector.broadcast_chats c WHERE c.id=s.chat_id AND c.blacklisted_at IS NULL)
- AND NOT uncertain AND NOT subscription_retried AND subscription_channel_id IS NULL`, runID)
+ AND NOT uncertain AND NOT subscription_retried AND subscription_channel_id IS NULL AND subscription_account_id IS NULL`, runID)
 	return tag.RowsAffected(), err
 }
 
