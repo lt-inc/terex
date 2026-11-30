@@ -217,12 +217,26 @@ func TestBroadcastLifecycle(t *testing.T) {
 	must(err)
 	must(s.MarkModeratorChecked(ctx, send.ID))
 	must(s.RecordFirstBroadcastReceipt(ctx, send.ID, 76))
-	reserved, err := s.ReserveSubscription(ctx, send.ID, 1000, 3000000000, c1.ModeratorID, false)
+	reserved, err := s.ReserveSubscription(ctx, send.ID, 1000, 0, c1.ModeratorID, false)
 	must(err)
 	if !reserved {
-		t.Fatal("the opted-in send must reserve its subscription")
+		t.Fatal("the opted-in send must reserve its subscription before a private channel ID is available")
 	}
-	must(s.SetSubscriptionState(ctx, send.ID, "subscribed", ""))
+	reserved, err = s.ReserveSubscription(ctx, send.ID, 1000, 0, c1.ModeratorID, false)
+	must(err)
+	if reserved {
+		t.Fatal("an unresolved channel ID must not allow another subscription reservation")
+	}
+	reserved, err = s.ReserveSubscriptionRetry(ctx, send.ID, c1.ModeratorID)
+	must(err)
+	if reserved {
+		t.Fatal("retry must wait for confirmation of a channel ID")
+	}
+	confirmed, err := s.ConfirmSubscription(ctx, send.ID, 1000, 3000000000)
+	must(err)
+	if !confirmed {
+		t.Fatal("Telegram's confirmed channel ID must be saved on the reservation")
+	}
 	reserved, err = s.ReserveSubscriptionRetry(ctx, send.ID, c1.ModeratorID)
 	must(err)
 	if !reserved {

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/gotd/td/telegram/peers"
 	"github.com/gotd/td/tg"
@@ -24,7 +25,10 @@ var (
 	gateMarker  = regexp.MustCompile(`(?is)чтобы\s+писать\s+в\s+чат\s*,?\s*необходимо\s+подписаться\s+на\s+канал\s*:`)
 	gateAddress = regexp.MustCompile(`(?i)(?:https?://|tg://|(?:t|telegram)\.me/)[^\s<>]+|@[a-z0-9_]+`)
 	publicName  = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_]{3,31}$`)
+	inviteToken = regexp.MustCompile(`^[a-zA-Z0-9_-]{10,128}$`)
 )
+
+const subscriptionWindow = 30 * time.Second
 
 // SubscriptionWatch only retains updates from one configured moderator and deletion IDs while
 // an opted-in send is active. It is dropped on reconnect and is not a general history reader.
@@ -114,53 +118,82 @@ func (m *Manager) gateUpdates(ctx context.Context, h *handle, u tg.UpdatesClass)
 	return nil
 }
 
-func oneGateChannel(msg *tg.Message) (string, bool) {
+type subscriptionTarget struct {
+	username   string
+	inviteHash string
+}
+
+func oneGateChannel(msg *tg.Message) (subscriptionTarget, bool) {
 	idx := gateMarker.FindStringIndex(msg.Message)
 	if idx == nil {
-		return "", false
+		return subscriptionTarget{}, false
 	}
-	text := msg.Message[idx[1]:]
-	links := gateAddress.FindAllString(text, -1)
+	// Telegram entity offsets count UTF-16 code units. A text URL replaces its
+	// visible label, which can look like a different destination (e.g. @chat).
+	start := len(utf16.Encode([]rune(msg.Message[:idx[1]])))
+	text := utf16.Encode([]rune(msg.Message[idx[1]:]))
+	var links []string
 	for _, e := range msg.Entities {
-		if e, ok := e.(*tg.MessageEntityTextURL); ok {
-			links = append(links, e.URL)
+		link, ok := e.(*tg.MessageEntityTextURL)
+		if !ok || link.Offset+link.Length <= start {
+			continue
 		}
+		offset := link.Offset - start
+		if offset < 0 || offset > len(text) || link.Length <= 0 || link.Length > len(text)-offset {
+			return subscriptionTarget{}, false
+		}
+		for n := offset; n < offset+link.Length; n++ {
+			text[n] = ' '
+		}
+		links = append(links, link.URL)
 	}
+	links = append(links, gateAddress.FindAllString(string(utf16.Decode(text)), -1)...)
 	if markup, ok := msg.ReplyMarkup.(*tg.ReplyInlineMarkup); ok {
 		for _, row := range markup.Rows {
 			for _, b := range row.Buttons {
 				direct, ok := b.Type.(*tg.InlineButtonTypeURL)
 				if !ok {
-					return "", false
+					return subscriptionTarget{}, false
 				}
 				links = append(links, direct.URL)
 			}
 		}
 	}
-	var name string
+	var target subscriptionTarget
 	for _, link := range links {
-		link = strings.TrimRight(link, ".,);!")
-		candidate := strings.TrimPrefix(link, "@")
-		if !strings.HasPrefix(link, "@") {
-			if strings.HasPrefix(link, "t.me/") || strings.HasPrefix(link, "telegram.me/") {
-				link = "https://" + link
-			}
-			u, err := url.Parse(link)
-			if err != nil || u.Scheme != "https" || (u.Host != "t.me" && u.Host != "telegram.me") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-				return "", false
-			}
-			candidate = strings.TrimPrefix(u.Path, "/")
+		candidate := parseSubscriptionTarget(link)
+		if candidate == (subscriptionTarget{}) || target != (subscriptionTarget{}) && target != candidate {
+			return subscriptionTarget{}, false
 		}
-		if !publicName.MatchString(candidate) {
-			return "", false
-		}
-		candidate = strings.ToLower(candidate)
-		if name != "" && name != candidate {
-			return "", false
-		}
-		name = candidate
+		target = candidate
 	}
-	return name, name != ""
+	return target, target != (subscriptionTarget{})
+}
+
+func parseSubscriptionTarget(link string) subscriptionTarget {
+	link = strings.TrimRight(link, ".,);!")
+	name, mention := strings.CutPrefix(link, "@")
+	if !mention {
+		if strings.HasPrefix(link, "t.me/") || strings.HasPrefix(link, "telegram.me/") {
+			link = "https://" + link
+		}
+		u, err := url.Parse(link)
+		if err != nil || u.Scheme != "https" || (u.Host != "t.me" && u.Host != "telegram.me") || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+			return subscriptionTarget{}
+		}
+		name = strings.TrimPrefix(u.Path, "/")
+		hash, invite := strings.CutPrefix(name, "+")
+		if !invite {
+			hash, invite = strings.CutPrefix(name, "joinchat/")
+		}
+		if invite && inviteToken.MatchString(hash) {
+			return subscriptionTarget{inviteHash: hash}
+		}
+	}
+	if publicName.MatchString(name) {
+		return subscriptionTarget{username: strings.ToLower(name)}
+	}
+	return subscriptionTarget{}
 }
 
 func relatedNotice(msg *tg.Message, account int64, id int) bool {
@@ -192,7 +225,9 @@ func relatedNotice(msg *tg.Message, account int64, id int) bool {
 type SubscriptionGate struct {
 	ChannelID, AccountID int64
 	Joined               bool
+	Deadline             time.Time
 	channel              peers.Channel
+	inviteHash           string
 	w                    *SubscriptionWatch
 }
 
@@ -238,7 +273,7 @@ func (w *SubscriptionWatch) Find(ctx context.Context, chat Chat, id int, since t
 		}
 		w.m.mu.Unlock()
 		if notice != nil && (id <= 0 || found) {
-			return w.verify(ctx, group, notice)
+			return w.verify(ctx, group, notice, since)
 		}
 		select {
 		case <-ctx.Done():
@@ -253,11 +288,14 @@ func (w *SubscriptionWatch) Find(ctx context.Context, chat Chat, id int, since t
 	}
 }
 
-func (w *SubscriptionWatch) verify(ctx context.Context, group peers.Channel, notice *tg.Message) (*SubscriptionGate, error) {
-	name, ok := oneGateChannel(notice)
+func (w *SubscriptionWatch) verify(ctx context.Context, group peers.Channel, notice *tg.Message, since time.Time) (*SubscriptionGate, error) {
+	target, ok := oneGateChannel(notice)
 	if !ok {
 		return nil, ErrSubscriptionReview
 	}
+	expires := since.Add(subscriptionWindow)
+	ctx, cancel := context.WithDeadline(ctx, expires)
+	defer cancel()
 	user, err := w.h.peers.ResolveUserID(ctx, w.moderator)
 	if err != nil {
 		return nil, wrapRPC(err)
@@ -274,7 +312,11 @@ func (w *SubscriptionWatch) verify(ctx context.Context, group peers.Channel, not
 	default:
 		return nil, ErrSubscriptionReview
 	}
-	peer, err := w.h.peers.Resolve(ctx, name)
+	g := &SubscriptionGate{AccountID: w.account, Deadline: expires, w: w}
+	if target.inviteHash != "" {
+		return g, g.checkInvite(ctx, target.inviteHash)
+	}
+	peer, err := w.h.peers.Resolve(ctx, target.username)
 	if err != nil {
 		return nil, wrapRPC(err)
 	}
@@ -282,12 +324,55 @@ func (w *SubscriptionWatch) verify(ctx context.Context, group peers.Channel, not
 	if !ok || !channel.IsBroadcast() {
 		return nil, ErrSubscriptionReview
 	}
-	if public, ok := channel.Username(); !ok || !strings.EqualFold(public, name) {
+	if public, ok := channel.Username(); !ok || !strings.EqualFold(public, target.username) {
 		return nil, ErrSubscriptionReview
 	}
-	g := &SubscriptionGate{ChannelID: channel.ID(), AccountID: w.account, channel: channel, w: w}
+	g.channel, g.ChannelID = channel, channel.ID()
 	g.Joined, err = g.isMember(ctx)
 	return g, err
+}
+
+func (g *SubscriptionGate) checkInvite(ctx context.Context, hash string) error {
+	invite, err := g.w.h.api.MessagesCheckChatInvite(ctx, hash)
+	if err != nil {
+		return wrapRPC(err)
+	}
+	g.inviteHash = hash
+	switch info := invite.(type) {
+	case *tg.ChatInvite:
+		// Telegram reveals the channel ID only after joining through this kind of invite.
+		if _, paid := info.GetSubscriptionPricing(); !info.Broadcast || info.Megagroup || info.RequestNeeded || paid {
+			return ErrSubscriptionReview
+		}
+	case *tg.ChatInvitePeek:
+		if channel, ok := info.Chat.(*tg.Channel); !ok || channel.JoinRequest {
+			return ErrSubscriptionReview
+		}
+		if err := g.setInviteChannel(info.Chat); err != nil {
+			return err
+		}
+	case *tg.ChatInviteAlready:
+		if err := g.setInviteChannel(info.Chat); err != nil {
+			return err
+		}
+		g.Joined, err = g.isMember(ctx)
+		if err == nil && !g.Joined {
+			return ErrSubscriptionReview
+		}
+		return err
+	default:
+		return ErrSubscriptionReview
+	}
+	return nil
+}
+
+func (g *SubscriptionGate) setInviteChannel(chat tg.ChatClass) error {
+	channel, ok := chat.(*tg.Channel)
+	if !ok || !channel.Broadcast || channel.Megagroup || channel.ID <= 0 || g.ChannelID != 0 && channel.ID != g.ChannelID {
+		return ErrSubscriptionReview
+	}
+	g.channel, g.ChannelID = g.w.h.peers.Channel(channel), channel.ID
+	return nil
 }
 
 func (g *SubscriptionGate) isMember(ctx context.Context) (bool, error) {
@@ -317,7 +402,11 @@ func (g *SubscriptionGate) Subscribe(ctx context.Context) error {
 		return ErrSubscriptionReview
 	}
 	if !g.Joined {
-		if err := g.channel.Join(ctx); err != nil && !tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
+		if g.inviteHash != "" {
+			if err := g.importInvite(ctx); err != nil {
+				return err
+			}
+		} else if err := g.channel.Join(ctx); err != nil && !tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
 			return wrapRPC(err)
 		}
 	}
@@ -329,4 +418,29 @@ func (g *SubscriptionGate) Subscribe(ctx context.Context) error {
 		return ErrSubscriptionReview
 	}
 	return nil
+}
+
+func (g *SubscriptionGate) importInvite(ctx context.Context) error {
+	result, err := g.w.h.api.MessagesImportChatInvite(ctx, g.inviteHash)
+	if tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
+		if err := g.checkInvite(ctx, g.inviteHash); err != nil {
+			return err
+		}
+		if g.Joined {
+			return nil
+		}
+		return ErrSubscriptionReview
+	}
+	if err != nil {
+		return wrapRPC(err)
+	}
+	joined, ok := result.(*tg.MessagesChatInviteJoinResultOk)
+	if !ok {
+		return ErrSubscriptionReview
+	}
+	updates, ok := joined.Updates.(interface{ GetChats() []tg.ChatClass })
+	if !ok || len(updates.GetChats()) != 1 {
+		return ErrSubscriptionReview
+	}
+	return g.setInviteChannel(updates.GetChats()[0])
 }
