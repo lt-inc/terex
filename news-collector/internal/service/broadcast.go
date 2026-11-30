@@ -898,7 +898,7 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 			if earlySubscription || gate.Joined {
 				manualGate("Модератор по-прежнему ограничивает публикацию после подписки.")
 				if definite {
-					reject("Telegram запретил отправку в этот чат даже после подписки.")
+					reject(fmt.Sprintf("Telegram запретил отправку в этот чат даже после подписки: %v", err))
 				} else {
 					end(domain.SendFailed, "subscription requirement still blocks the send")
 				}
@@ -930,7 +930,7 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 			if err != nil || msgID <= 0 {
 				manualGate("Повторная отправка не подтверждена.")
 				if userbot.IsDefiniteWriteRejection(err) {
-					reject("Telegram запретил отправку в этот чат после повторной попытки.")
+					reject(fmt.Sprintf("Telegram запретил отправку в этот чат после повторной попытки: %v", err))
 				} else if errors.As(err, &flood) {
 					end(domain.SendFailed, "Telegram refused the single retry")
 					return flood.Wait + 5*time.Second, true
@@ -945,7 +945,7 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 	}
 	if definite {
 		revoke()
-		reject("Telegram запретил отправку сообщения в этот чат.")
+		reject(fmt.Sprintf("Telegram запретил отправку сообщения в этот чат: %v", err))
 		return 0, true
 	}
 	if err = s.store.MarkSendSent(bg, send.ID, int64(msgID), link.InviteLink); err != nil {
