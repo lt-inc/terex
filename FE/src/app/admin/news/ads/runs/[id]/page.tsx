@@ -91,6 +91,7 @@ export default function RunPage() {
                 ["Отправлено", run.sent],
                 ["В очереди", run.sends.filter((s) => s.status === "queued").length],
                 ["Отправляется", run.sends.filter((s) => s.status === "sending").length],
+                ["Ждёт одобрения", run.awaiting_join ?? 0],
                 ["Ошибок", run.failed],
                 ["Пропущено", run.skipped],
                 ["Удалено", run.deleted],
@@ -155,7 +156,7 @@ export default function RunPage() {
                       </td>
                       <td className="p-3">{s.ad_title}</td>
                       <td className="p-3">
-                        <span className={s.status === "failed" ? "text-red-300" : s.status === "sent" ? "text-emerald-300" : "text-slate-300"}>{s.uncertain ? "Результат требует проверки" : SEND_STATUS_LABEL[s.status]}</span>
+                        <span className={s.status === "failed" ? "text-red-300" : s.status === "sent" ? "text-emerald-300" : s.status === "awaiting_join" ? "text-amber-300" : "text-slate-300"}>{s.uncertain ? "Результат требует проверки" : SEND_STATUS_LABEL[s.status]}</span>
                         {s.subscription_state === "subscribed" && <div className="text-xs text-emerald-300">Подписка подтверждена · канал {s.subscription_channel_id}</div>}
                         {s.subscription_state === "manual" && <div className="text-xs text-amber-300">Подписка требует ручной проверки</div>}
                         {s.subscription_note && <div className="max-w-xs text-xs text-amber-200">{s.subscription_note}</div>}

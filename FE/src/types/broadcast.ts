@@ -39,7 +39,7 @@ export interface BroadcastChat {
 }
 
 export type BroadcastRunStatus = "running" | "paused" | "done" | "cancelled";
-export type BroadcastSendStatus = "queued" | "sending" | "sent" | "failed" | "skipped";
+export type BroadcastSendStatus = "queued" | "sending" | "awaiting_join" | "sent" | "failed" | "skipped";
 
 export interface BroadcastRunAd {
   id: number;
@@ -68,6 +68,7 @@ export interface BroadcastRun {
   ads: BroadcastRunAd[];
   total: number;
   queued: number;
+  awaiting_join: number;
   sent: number;
   failed: number;
   skipped: number;

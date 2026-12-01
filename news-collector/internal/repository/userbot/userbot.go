@@ -19,6 +19,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
 	"github.com/gotd/td/telegram/dcs"
+	"github.com/gotd/td/telegram/deeplink"
 	"github.com/gotd/td/telegram/message"
 	"github.com/gotd/td/telegram/message/html"
 	"github.com/gotd/td/telegram/peers"
@@ -438,6 +439,53 @@ func (m *Manager) Join(ctx context.Context, ref string) (Chat, error) {
 func isInvite(ref string) bool {
 	r := strings.ToLower(ref)
 	return strings.Contains(r, "t.me/+") || strings.Contains(r, "t.me/joinchat/") || strings.HasPrefix(r, "tg://join") || strings.HasPrefix(r, "tg:join")
+}
+
+func IsJoinRequestSent(err error) bool {
+	return tgerr.Is(err, "INVITE_REQUEST_SENT")
+}
+
+// JoinApproved checks membership without issuing another join request.
+func (m *Manager) JoinApproved(ctx context.Context, ref string) (bool, error) {
+	h, err := m.ready()
+	if err != nil {
+		return false, err
+	}
+	if isInvite(ref) {
+		link, err := deeplink.Expect(ref, deeplink.Join)
+		if err != nil {
+			return false, err
+		}
+		invite, err := h.api.MessagesCheckChatInvite(ctx, link.Args.Get("invite"))
+		if err != nil {
+			return false, wrapRPC(err)
+		}
+		_, member := invite.(*tg.ChatInviteAlready)
+		return member, nil
+	}
+	peer, err := m.resolve(ctx, h, ref)
+	if err != nil {
+		return false, err
+	}
+	channel, ok := peer.(peers.Channel)
+	if !ok || !channel.IsSupergroup() {
+		return false, nil
+	}
+	result, err := h.api.ChannelsGetParticipant(ctx, &tg.ChannelsGetParticipantRequest{
+		Channel: channel.InputChannel(), Participant: &tg.InputPeerSelf{},
+	})
+	if tgerr.Is(err, "USER_NOT_PARTICIPANT", "CHANNEL_PRIVATE") {
+		return false, nil
+	}
+	if err != nil {
+		return false, wrapRPC(err)
+	}
+	switch result.Participant.(type) {
+	case *tg.ChannelParticipantSelf, *tg.ChannelParticipant, *tg.ChannelParticipantAdmin, *tg.ChannelParticipantCreator:
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 func (c Chat) GroupChannelID() int64 {
