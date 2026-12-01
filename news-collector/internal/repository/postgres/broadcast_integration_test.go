@@ -420,6 +420,55 @@ func TestBroadcastLifecycle(t *testing.T) {
 		t.Fatal("activity panel must show both active passes and the shared Bot API wait")
 	}
 
+	// A join request belongs to a chat and account. A retry or another
+	// account's approval must not release the deferred send.
+	otherSends, err := s.BroadcastSends(ctx, otherRun)
+	must(err)
+	joinSend := otherSends[0]
+	must(s.WaitForBroadcastJoin(ctx, joinSend.ID, at.Add(24*time.Hour), at.Add(10*time.Minute)))
+	waiting, err := s.BroadcastRun(ctx, otherRun)
+	must(err)
+	if waiting.AwaitingJoin != 1 || waiting.Failed != 0 || waiting.Queued != 0 {
+		t.Fatalf("join must be separate from both errors and the ready queue: %+v", waiting)
+	}
+	if done, err := s.FinishRunIfDone(ctx, otherRun); err != nil || done {
+		t.Fatalf("run must wait for entry approval: ended=%v err=%v", done, err)
+	}
+	if n, err := s.RetryBroadcastSends(ctx, otherRun); err != nil || n != 0 {
+		t.Fatalf("bulk retry must skip join requests: n=%d err=%v", n, err)
+	}
+	must(s.ConfirmBroadcastJoin(ctx, joinSend.ChatID, 3000, at))
+	stillWaiting, err := s.BroadcastSend(ctx, joinSend.ID)
+	must(err)
+	if stillWaiting.Status != domain.SendAwaitingJoin {
+		t.Fatal("a different account cannot release a pending send")
+	}
+	chatID, _, err := s.TakeBroadcastJoinCheck(ctx, 2002, at.Add(10*time.Minute), at.Add(20*time.Minute))
+	must(err)
+	if chatID != joinSend.ChatID {
+		t.Fatal("membership check must target the assigned account and chat")
+	}
+	must(s.ConfirmBroadcastJoin(ctx, chatID, 2002, at.Add(11*time.Minute)))
+	released, err := s.BroadcastSend(ctx, joinSend.ID)
+	must(err)
+	if released.Status != domain.SendQueued || released.UserbotID == nil || *released.UserbotID != 2002 {
+		t.Fatal("confirmed membership must resume the original send on the approved account")
+	}
+	reclaimed, _, ok, err := s.ClaimBroadcastSend(ctx, at.Add(12*time.Minute), 2002)
+	must(err)
+	if !ok || reclaimed.ID != joinSend.ID {
+		t.Fatal("the approved account must be able to claim the resumed send")
+	}
+	must(s.WaitForBroadcastJoin(ctx, reclaimed.ID, at.Add(24*time.Hour), at.Add(20*time.Minute)))
+	expired, err := s.ExpireBroadcastJoinWaits(ctx, at.Add(25*time.Hour))
+	must(err)
+	if len(expired) != 1 || expired[0] != otherRun {
+		t.Fatalf("the run must be eligible to close after the join window expires: %v", expired)
+	}
+	if pending, err := s.BroadcastJoinPending(ctx, joinSend.ChatID, 2002); err != nil || !pending {
+		t.Fatalf("a later pass must remember the outstanding request: pending=%v err=%v", pending, err)
+	}
+
 	// An existing chat remains bound to its history.
 	must(s.MarkChatJoined(ctx, c2.ID, "Chat Two", 3000000001))
 	c2.Ref = "@chat_three"

@@ -68,6 +68,7 @@ export const RUN_STATUS_LABEL: Record<string, string> = {
 export const SEND_STATUS_LABEL: Record<string, string> = {
   queued: "В очереди",
   sending: "Отправляется",
+  awaiting_join: "Ждёт одобрения вступления",
   sent: "Отправлено",
   failed: "Ошибка",
   skipped: "Пропущено",
@@ -104,6 +105,6 @@ export function survivalLabel(survived: boolean | null, checks: number): string 
 }
 
 // runProgress is "done of total" for the progress bar.
-export function runProgress(r: { total: number; queued: number }): number {
-  return r.total === 0 ? 0 : Math.round(((r.total - r.queued) / r.total) * 100);
+export function runProgress(r: { total: number; queued: number; awaiting_join?: number }): number {
+  return r.total === 0 ? 0 : Math.round(((r.total - r.queued - (r.awaiting_join ?? 0)) / r.total) * 100);
 }

@@ -29,6 +29,7 @@ type UserBot interface {
 	SubmitPassword(ctx context.Context, password string) error
 	Logout(ctx context.Context, forget func(context.Context) error) error
 	Join(ctx context.Context, ref string) (userbot.Chat, error)
+	JoinApproved(ctx context.Context, ref string) (bool, error)
 	SendJoined(ctx context.Context, chat userbot.Chat, text string, img *userbot.Image) (int, error)
 	WatchSubscription(moderator int64) *userbot.SubscriptionWatch
 	Exists(ctx context.Context, ref string, id int) (bool, error)
@@ -41,8 +42,10 @@ const (
 	maxChatNote       = 500
 	maxRunSends       = 2000
 
-	checkFirst  = 90 * time.Second // when moderation bots have usually acted
-	checkSecond = time.Hour        // and when human moderators have
+	checkFirst        = 90 * time.Second // when moderation bots have usually acted
+	checkSecond       = time.Hour        // and when human moderators have
+	joinCheckInterval = 10 * time.Minute
+	joinWaitLimit     = 24 * time.Hour
 
 	defaultDelayMin = 45
 	defaultDelayMax = 120
@@ -576,6 +579,13 @@ func (s *Service) RunBroadcast(ctx context.Context) {
 			if err := s.store.QueueRepeatedBroadcast(ctx, now); err != nil {
 				s.log.Warn("broadcast: could not schedule repeated pass", "err", err)
 			}
+			expired, err := s.store.ExpireBroadcastJoinWaits(ctx, now)
+			if err != nil {
+				s.log.Warn("broadcast: could not expire join waits", "err", err)
+			}
+			for _, runID := range expired {
+				s.finishBroadcastRun(ctx, runID)
+			}
 		}
 		for slot, bot := range s.userbots.snapshot() {
 			st := bot.Status()
@@ -606,7 +616,44 @@ func (s *Service) runBroadcastAccount(ctx context.Context, bot UserBot, userID i
 	if st := bot.Status(); st.State != userbot.StateReady || st.UserID != userID || ctx.Err() != nil {
 		return time.Time{}
 	}
+	if next := s.checkBroadcastJoin(ctx, bot, userID); !next.IsZero() {
+		return next
+	}
 	return s.broadcastStep(ctx, bot, userID)
+}
+
+func (s *Service) checkBroadcastJoin(ctx context.Context, bot UserBot, userID int64) time.Time {
+	now := s.now()
+	chatID, ref, err := s.store.TakeBroadcastJoinCheck(ctx, userID, now, now.Add(joinCheckInterval))
+	if err != nil {
+		s.log.Warn("broadcast: could not load join check", "err", err)
+	}
+	if chatID == 0 {
+		return time.Time{}
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	approved, err := bot.JoinApproved(checkCtx, ref)
+	var flood *userbot.FloodError
+	if errors.As(err, &flood) {
+		next := s.now().Add(flood.Wait + 5*time.Second)
+		if err := s.store.DelayUserbot(ctx, userID, next, "telegram"); err != nil {
+			s.log.Warn("broadcast: join check pause not saved", "err", err)
+		}
+		return next
+	}
+	if err != nil {
+		s.log.Warn("broadcast: join check failed", "chat_id", chatID, "userbot_id", userID, "err", err)
+		return time.Time{}
+	}
+	if approved && bot.Status().UserID == userID {
+		if err := s.store.ConfirmBroadcastJoin(ctx, chatID, userID, s.now()); err != nil {
+			s.log.Warn("broadcast: join approval not saved", "chat_id", chatID, "userbot_id", userID, "err", err)
+		} else {
+			s.log.Info("broadcast: join confirmed", "chat_id", chatID, "userbot_id", userID)
+		}
+	}
+	return time.Time{}
 }
 
 // pause picks the wait after a send, inside the run's bounds.
@@ -641,12 +688,16 @@ func (s *Service) broadcastStep(ctx context.Context, bot UserBot, userID int64) 
 			s.log.Warn("broadcast: userbot delay not saved", "err", err)
 		}
 	}
-	if done, err := s.store.FinishRunIfDone(bg, run.ID); err != nil {
-		s.log.Warn("broadcast: run not closed", "run", run.ID, "err", err)
-	} else if done {
-		s.log.Info("broadcast run finished", "run", run.ID)
-	}
+	s.finishBroadcastRun(bg, run.ID)
 	return next
+}
+
+func (s *Service) finishBroadcastRun(ctx context.Context, runID int64) {
+	if done, err := s.store.FinishRunIfDone(ctx, runID); err != nil {
+		s.log.Warn("broadcast: run not closed", "run", runID, "err", err)
+	} else if done {
+		s.log.Info("broadcast run finished", "run", runID)
+	}
 }
 
 // processSend posts one advert. pace tells the worker to wait before the next send; wait > 0 is an
@@ -725,6 +776,22 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		return 0, true
 	}
 
+	waitForJoin := func() (time.Duration, bool) {
+		now := s.now()
+		if err := s.store.WaitForBroadcastJoin(bg, send.ID, now.Add(joinWaitLimit), now.Add(joinCheckInterval)); err != nil {
+			return fail("save join request", err)
+		}
+		log.Info("broadcast: awaiting join approval")
+		return 0, true
+	}
+	pending, err := s.store.BroadcastJoinPending(ctx, chat.ID, *send.UserbotID)
+	if err != nil {
+		return fail("load join request", err)
+	}
+	if pending {
+		return waitForJoin()
+	}
+
 	// 1. Get into the chat. Watch only an opted-in, configured moderator.
 	var watch *userbot.SubscriptionWatch
 	if chat.ModeratorID > 0 && send.SubscriptionChannelID == nil {
@@ -735,6 +802,9 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 	}
 	joinStarted := s.now()
 	info, err := bot.Join(ctx, chat.Ref)
+	if userbot.IsJoinRequestSent(err) {
+		return waitForJoin()
+	}
 	if err != nil {
 		return fail("join", err)
 	}

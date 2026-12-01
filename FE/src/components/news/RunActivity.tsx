@@ -34,8 +34,11 @@ export default function RunActivity({ run }: { run: BroadcastRunDetail }) {
         <h2 className="font-medium">Нагрузка по аккаунтам</h2>
         {run.status === "running" && run.queued > 0 && (
           <p className="mt-1 text-sm text-slate-400">
-            {eta == null ? "Оценка времени появится после нескольких отправок." : `До завершения примерно ${Math.max(1, Math.ceil(eta / 60))} мин по скорости этого прохода.`}
+            {eta == null ? "Оценка времени появится после нескольких отправок." : `На текущую очередь примерно ${Math.max(1, Math.ceil(eta / 60))} мин.`}
           </p>
+        )}
+        {run.awaiting_join > 0 && (
+          <p className="mt-1 text-sm text-amber-300">Ждут одобрения вступления {run.awaiting_join}. Время одобрения в оценку не входит.</p>
         )}
         {wanted.length > 0 ? (
           <div className="mt-3 overflow-x-auto">

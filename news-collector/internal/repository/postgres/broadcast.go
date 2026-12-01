@@ -259,7 +259,7 @@ func (s *Store) CreateBroadcastRun(ctx context.Context, r domain.BroadcastRun, p
 
 const runCols = `r.id, r.name, r.status, r.delay_min, r.delay_max, r.next_at, r.started_at, r.finished_at, r.created_at,
  count(s.id), count(s.id) FILTER (WHERE s.status IN ('queued','sending')), count(s.id) FILTER (WHERE s.status='sent'),
- count(s.id) FILTER (WHERE s.status='failed'), count(s.id) FILTER (WHERE s.status='skipped'),
+ count(s.id) FILTER (WHERE s.status='failed'), count(s.id) FILTER (WHERE s.status='skipped'), count(s.id) FILTER (WHERE s.status='awaiting_join'),
  count(s.id) FILTER (WHERE s.survived IS TRUE), count(s.id) FILTER (WHERE s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id AND j.left_at IS NULL),
@@ -269,7 +269,7 @@ const runFrom = ` FROM news_collector.broadcast_runs r LEFT JOIN news_collector.
 func scanRun(r pgx.Row) (domain.BroadcastRun, error) {
 	var x domain.BroadcastRun
 	err := r.Scan(&x.ID, &x.Name, &x.Status, &x.DelayMin, &x.DelayMax, &x.NextAt, &x.StartedAt, &x.FinishedAt, &x.CreatedAt,
-		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.Survived, &x.Deleted, &x.Joins, &x.Active, &x.ChannelID,
+		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.AwaitingJoin, &x.Survived, &x.Deleted, &x.Joins, &x.Active, &x.ChannelID,
 		&x.RepeatHours, &x.RepeatAt, &x.RepeatParentID, &x.IncludeNewChats)
 	x.Ads = []domain.RunAd{}
 	return x, err
@@ -405,10 +405,11 @@ func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time, userID in
  JOIN news_collector.broadcast_runs r ON r.id=s.run_id
  JOIN turns t ON t.channel=COALESCE(r.channel_id,0)
  JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
+ LEFT JOIN news_collector.broadcast_join_requests j ON j.chat_id=s.chat_id AND j.userbot_id=$2
  WHERE s.status='queued' AND r.status='running' AND (s.userbot_id IS NULL OR s.userbot_id=$2)
  AND NOT EXISTS (SELECT FROM news_collector.userbot_waits WHERE user_id=$2 AND ready_at>$1)
  AND NOT EXISTS (SELECT FROM news_collector.broadcast_sends active WHERE active.chat_id=s.chat_id AND active.status='sending')
- ORDER BY s.userbot_id IS NULL,t.turn,r.dispatch_order,r.id,s.id LIMIT 1 FOR UPDATE OF s,c SKIP LOCKED`, now, userID).Scan(&id)
+ ORDER BY j.chat_id IS NOT NULL,s.userbot_id IS NULL,t.turn,r.dispatch_order,r.id,s.id LIMIT 1 FOR UPDATE OF s,c SKIP LOCKED`, now, userID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return send, run, false, nil
 	}
@@ -512,6 +513,7 @@ func (s *Store) RequeueSend(ctx context.Context, id int64, msg string) error {
 func (s *Store) RetryBroadcastSends(ctx context.Context, runID int64) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET status='queued', error='', processed_at=NULL
  WHERE run_id=$1 AND status='failed' AND message_id IS NULL AND first_message_id IS NULL
+ AND error NOT LIKE 'join:%INVITE_REQUEST_SENT%'
  AND EXISTS (SELECT 1 FROM news_collector.broadcast_chats c WHERE c.id=s.chat_id AND c.blacklisted_at IS NULL)
  AND NOT uncertain AND NOT subscription_retried AND subscription_channel_id IS NULL AND subscription_account_id IS NULL`, runID)
 	return tag.RowsAffected(), err
@@ -519,7 +521,7 @@ func (s *Store) RetryBroadcastSends(ctx context.Context, runID int64) (int64, er
 
 // SkipQueuedSends marks what is left of a cancelled run.
 func (s *Store) SkipQueuedSends(ctx context.Context, runID int64, msg string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='skipped', error=$2 WHERE run_id=$1 AND status='queued'`, runID, msg)
+	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET status='skipped', error=$2 WHERE run_id=$1 AND status IN ('queued','awaiting_join')`, runID, msg)
 	return err
 }
 
@@ -529,7 +531,7 @@ func (s *Store) FinishRunIfDone(ctx context.Context, runID int64) (bool, error) 
 	err := s.pool.QueryRow(ctx, `WITH finished AS (
  UPDATE news_collector.broadcast_runs SET status='done', finished_at=now(),
  repeat_at=CASE WHEN repeat_hours>0 THEN greatest(repeat_at,now()+make_interval(hours=>repeat_hours)) END
- WHERE id=$1 AND status='running' AND NOT EXISTS (SELECT 1 FROM news_collector.broadcast_sends WHERE run_id=$1 AND status IN ('queued','sending'))
+ WHERE id=$1 AND status='running' AND NOT EXISTS (SELECT 1 FROM news_collector.broadcast_sends WHERE run_id=$1 AND status IN ('queued','sending','awaiting_join'))
  RETURNING id,repeat_parent_id,finished_at
  ), rescheduled AS (
  UPDATE news_collector.broadcast_runs parent

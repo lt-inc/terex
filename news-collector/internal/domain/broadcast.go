@@ -15,11 +15,12 @@ const (
 
 // Broadcast send statuses (one advert into one chat).
 const (
-	SendQueued  = "queued"
-	SendSending = "sending"
-	SendSent    = "sent"
-	SendFailed  = "failed"
-	SendSkipped = "skipped"
+	SendQueued       = "queued"
+	SendAwaitingJoin = "awaiting_join"
+	SendSending      = "sending"
+	SendSent         = "sent"
+	SendFailed       = "failed"
+	SendSkipped      = "skipped"
 )
 
 // BroadcastChat is a chat the userbot posts adverts into. Keywords are words the chat's moderation
@@ -70,6 +71,7 @@ type BroadcastRun struct {
 	Sent            int        `json:"sent"`
 	Failed          int        `json:"failed"`
 	Skipped         int        `json:"skipped"`
+	AwaitingJoin    int        `json:"awaiting_join"`
 	Survived        int        `json:"survived"`
 	Deleted         int        `json:"deleted"`
 	Joins           int        `json:"joins"`

@@ -230,6 +230,7 @@ export default function RunsPage() {
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-slate-300">
               <span>Отправлено {r.sent}/{r.total}</span>
               {r.failed > 0 && <span className="text-red-300">ошибок {r.failed}</span>}
+              {r.awaiting_join > 0 && <span className="text-amber-300">ждут одобрения {r.awaiting_join}</span>}
               {r.skipped > 0 && <span className="text-slate-400">пропущено {r.skipped}</span>}
               {r.deleted > 0 && <span className="text-amber-300">удалено {r.deleted}</span>}
               <span>вступило <b className="text-white">{r.joins}</b> (осталось {r.active})</span>
