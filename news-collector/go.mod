@@ -7,6 +7,7 @@ require (
 	github.com/gotd/td v0.166.1
 	github.com/jackc/pgx/v5 v5.11.0
 	github.com/prometheus/client_golang v1.22.0
+	github.com/temoto/robotstxt v1.1.2
 	golang.org/x/net v0.58.0
 	modernc.org/sqlite v1.57.0
 	terex/proto v0.0.0

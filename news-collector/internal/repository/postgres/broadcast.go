@@ -90,13 +90,13 @@ const chatCols = `c.id, c.ref, c.title, c.keywords, c.note, c.enabled, c.cooldow
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends s ON s.id=j.send_id WHERE s.chat_id=c.id),
  (SELECT max(sent_at) FROM news_collector.broadcast_sends s WHERE s.chat_id=c.id AND s.status='sent'),
  c.created_at,c.all_channels,c.subscription_moderator_id,c.rules_url,c.blacklisted_at,c.blacklist_reason,ARRAY(
- SELECT m.channel_id FROM news_collector.broadcast_chat_channels m WHERE m.chat_id=c.id ORDER BY m.channel_id)`
+ SELECT m.channel_id FROM news_collector.broadcast_chat_channels m WHERE m.chat_id=c.id ORDER BY m.channel_id),c.telegram_id`
 
 func scanChat(r pgx.Row) (domain.BroadcastChat, error) {
 	var c domain.BroadcastChat
 	err := r.Scan(&c.ID, &c.Ref, &c.Title, &c.Keywords, &c.Note, &c.Enabled, &c.CooldownHours, &c.JoinedAt, &c.LastError,
 		&c.Sent, &c.Survived, &c.Deleted, &c.Joins, &c.LastSentAt, &c.CreatedAt, &c.AllChannels, &c.ModeratorID, &c.RulesURL,
-		&c.BlacklistedAt, &c.BlacklistReason, &c.ChannelIDs)
+		&c.BlacklistedAt, &c.BlacklistReason, &c.ChannelIDs, &c.TelegramID)
 	if c.Keywords == nil {
 		c.Keywords = []string{}
 	}
@@ -257,20 +257,20 @@ func (s *Store) CreateBroadcastRun(ctx context.Context, r domain.BroadcastRun, p
 	return id, tx.Commit(ctx)
 }
 
-const runCols = `r.id, r.name, r.status, r.delay_min, r.delay_max, r.next_at, r.started_at, r.finished_at, r.created_at,
+const runCols = `r.id, r.name, CASE WHEN r.status='campaign' THEN 'running' ELSE r.status END, r.delay_min, r.delay_max, r.next_at, r.started_at, r.finished_at, r.created_at,
  count(s.id), count(s.id) FILTER (WHERE s.status IN ('queued','sending')), count(s.id) FILTER (WHERE s.status='sent'),
  count(s.id) FILTER (WHERE s.status='failed'), count(s.id) FILTER (WHERE s.status='skipped'), count(s.id) FILTER (WHERE s.status='awaiting_join'),
  count(s.id) FILTER (WHERE s.survived IS TRUE), count(s.id) FILTER (WHERE s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends x ON x.id=j.send_id WHERE x.run_id=r.id AND j.left_at IS NULL),
- r.channel_id,r.repeat_hours,r.repeat_at,r.repeat_parent_id,r.include_new_chats`
+ r.channel_id,r.repeat_hours,r.repeat_at,r.repeat_parent_id,r.include_new_chats,r.campaign_channel_id`
 const runFrom = ` FROM news_collector.broadcast_runs r LEFT JOIN news_collector.broadcast_sends s ON s.run_id=r.id`
 
 func scanRun(r pgx.Row) (domain.BroadcastRun, error) {
 	var x domain.BroadcastRun
 	err := r.Scan(&x.ID, &x.Name, &x.Status, &x.DelayMin, &x.DelayMax, &x.NextAt, &x.StartedAt, &x.FinishedAt, &x.CreatedAt,
 		&x.Total, &x.Queued, &x.Sent, &x.Failed, &x.Skipped, &x.AwaitingJoin, &x.Survived, &x.Deleted, &x.Joins, &x.Active, &x.ChannelID,
-		&x.RepeatHours, &x.RepeatAt, &x.RepeatParentID, &x.IncludeNewChats)
+		&x.RepeatHours, &x.RepeatAt, &x.RepeatParentID, &x.IncludeNewChats, &x.CampaignChannelID)
 	x.Ads = []domain.RunAd{}
 	return x, err
 }
@@ -399,14 +399,14 @@ func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time, userID in
 	var id int64
 	err = tx.QueryRow(ctx, `WITH turns AS (
  SELECT COALESCE(channel_id,0) AS channel,max(dispatch_order) AS turn
- FROM news_collector.broadcast_runs WHERE status='running' GROUP BY COALESCE(channel_id,0)
+ FROM news_collector.broadcast_runs WHERE status IN ('running','campaign') GROUP BY COALESCE(channel_id,0)
  )
  SELECT s.id FROM news_collector.broadcast_sends s
  JOIN news_collector.broadcast_runs r ON r.id=s.run_id
  JOIN turns t ON t.channel=COALESCE(r.channel_id,0)
  JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
  LEFT JOIN news_collector.broadcast_join_requests j ON j.chat_id=s.chat_id AND j.userbot_id=$2
- WHERE s.status='queued' AND r.status='running' AND (s.userbot_id IS NULL OR s.userbot_id=$2)
+ WHERE s.status='queued' AND r.status IN ('running','campaign') AND (s.userbot_id IS NULL OR s.userbot_id=$2)
  AND NOT EXISTS (SELECT FROM news_collector.userbot_waits WHERE user_id=$2 AND ready_at>$1)
  AND NOT EXISTS (SELECT FROM news_collector.broadcast_sends active WHERE active.chat_id=s.chat_id AND active.status='sending')
  ORDER BY j.chat_id IS NOT NULL,s.userbot_id IS NULL,t.turn,r.dispatch_order,r.id,s.id LIMIT 1 FOR UPDATE OF s,c SKIP LOCKED`, now, userID).Scan(&id)
@@ -420,9 +420,9 @@ func (s *Store) ClaimBroadcastSend(ctx context.Context, now time.Time, userID in
 	// Re-read the active sends after taking the chat lock. The initial SELECT may have started
 	// before a different worker committed its claim for this chat.
 	err = tx.QueryRow(ctx, `UPDATE news_collector.broadcast_sends s SET status='sending',userbot_id=$2
- FROM news_collector.broadcast_runs r WHERE s.id=$1 AND r.id=s.run_id AND r.status='running'
+ FROM news_collector.broadcast_runs r WHERE s.id=$1 AND r.id=s.run_id AND r.status IN ('running','campaign')
  AND NOT EXISTS (SELECT FROM news_collector.broadcast_sends active WHERE active.chat_id=s.chat_id AND active.status='sending')
- RETURNING r.id,r.channel_id,r.delay_min,r.delay_max`, id, userID).Scan(&run.ID, &run.ChannelID, &run.DelayMin, &run.DelayMax)
+ RETURNING r.id,r.channel_id,r.delay_min,r.delay_max,r.campaign_channel_id`, id, userID).Scan(&run.ID, &run.ChannelID, &run.DelayMin, &run.DelayMax, &run.CampaignChannelID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return send, run, false, nil
 	}
@@ -531,7 +531,7 @@ func (s *Store) FinishRunIfDone(ctx context.Context, runID int64) (bool, error) 
 	err := s.pool.QueryRow(ctx, `WITH finished AS (
  UPDATE news_collector.broadcast_runs SET status='done', finished_at=now(),
  repeat_at=CASE WHEN repeat_hours>0 THEN greatest(repeat_at,now()+make_interval(hours=>repeat_hours)) END
- WHERE id=$1 AND status='running' AND NOT EXISTS (SELECT 1 FROM news_collector.broadcast_sends WHERE run_id=$1 AND status IN ('queued','sending','awaiting_join'))
+ WHERE id=$1 AND status IN ('running','campaign') AND NOT EXISTS (SELECT 1 FROM news_collector.broadcast_sends WHERE run_id=$1 AND status IN ('queued','sending','awaiting_join'))
  RETURNING id,repeat_parent_id,finished_at
  ), rescheduled AS (
  UPDATE news_collector.broadcast_runs parent

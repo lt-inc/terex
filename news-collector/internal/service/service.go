@@ -74,6 +74,7 @@ type Service struct {
 	userbots         userbotPool
 	broadcastInvites sync.Map // SHA-256 of the Bot API token -> *broadcastInviteGate
 	chatSearch       discovery.Searcher
+	campaignDelivery bool
 }
 
 func New(cfg Config, store *postgres.Store, feeds *feed.Client, pages *extract.Client, l *llm.Client, tg *telegram.Client, sealer *Sealer, log *slog.Logger) *Service {

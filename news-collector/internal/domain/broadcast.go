@@ -26,6 +26,7 @@ const (
 // BroadcastChat is a chat the userbot posts adverts into. Keywords are words the chat's moderation
 // requires in a message: those missing from the advert are appended, so it is not deleted at once.
 type BroadcastChat struct {
+	TelegramID      *int64     `json:"-"`
 	ID              int64      `json:"id"`
 	Ref             string     `json:"ref"` // @name, t.me/name or a t.me/+invite link, as the userbot resolves it
 	Title           string     `json:"title"`
@@ -76,6 +77,8 @@ type BroadcastRun struct {
 	Deleted         int        `json:"deleted"`
 	Joins           int        `json:"joins"`
 	Active          int        `json:"active"` // of the joins, still subscribed
+
+	CampaignChannelID *int64 `json:"campaign_channel_id,omitempty"`
 }
 
 // RunAd is an advert taking part in a run, with the channel it promotes.

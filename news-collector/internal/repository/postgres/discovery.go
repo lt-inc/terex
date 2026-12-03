@@ -85,10 +85,10 @@ CREATE TABLE IF NOT EXISTS news_collector.chat_search_cooldowns(
 
 func (s *Store) CanSendBroadcast(ctx context.Context, id int64) (bool, error) {
 	var ok bool
-	err := s.pool.QueryRow(ctx, `SELECT r.status='running' AND s.status='sending' AND c.enabled AND c.blacklisted_at IS NULL AND a.status<>'revoked'
+	err := s.pool.QueryRow(ctx, `SELECT ((r.status='running' AND r.campaign_channel_id IS NULL) OR (r.status='campaign' AND r.campaign_channel_id IS NOT NULL)) AND s.status='sending' AND c.enabled AND c.blacklisted_at IS NULL AND a.status<>'revoked'
  AND (r.channel_id IS NULL OR r.channel_id=a.channel_id)
- AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels
- WHERE chat_id=c.id AND channel_id=a.channel_id))
+ AND ((r.campaign_channel_id IS NULL AND (c.all_channels OR EXISTS(SELECT FROM news_collector.broadcast_chat_channels
+ WHERE chat_id=c.id AND channel_id=a.channel_id))) OR (r.campaign_channel_id=a.channel_id AND `+campaignSendAllowed+`))
  AND NOT EXISTS(SELECT FROM news_collector.broadcast_sends previous
  WHERE previous.chat_id=c.id AND previous.id<>s.id AND previous.status='sent'
  AND previous.sent_at>now()-make_interval(hours=>c.cooldown_hours))

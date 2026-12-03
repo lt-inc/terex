@@ -69,6 +69,7 @@ type Chat struct {
 	ID    int64
 	peer  peers.Peer
 	h     *handle
+	topic int
 }
 
 // Image is a picture to attach to a post.
@@ -436,6 +437,48 @@ func (m *Manager) Join(ctx context.Context, ref string) (Chat, error) {
 	return Chat{}, errors.New("this is a person, not a chat")
 }
 
+// JoinCampaignGroup binds the verified group ID before issuing a join. An old
+// catalog alias cannot cause a join or send to a different public group.
+func (m *Manager) JoinCampaignGroup(ctx context.Context, ref string, expectedGroupID int64, topicID int) (Chat, error) {
+	if expectedGroupID <= 0 || !strings.HasPrefix(ref, "@") || isInvite(ref) {
+		return Chat{}, errors.New("campaign destination must be a named supergroup")
+	}
+	h, err := m.ready()
+	if err != nil {
+		return Chat{}, err
+	}
+	peer, err := m.resolve(ctx, h, ref)
+	if err != nil {
+		return Chat{}, err
+	}
+	group, ok := peer.(peers.Channel)
+	if !ok || !group.IsSupergroup() || group.ID() != expectedGroupID {
+		return Chat{}, errors.New("campaign group differs from the authorized Telegram ID")
+	}
+	if group.Raw().Forum != (topicID > 0) {
+		return Chat{}, errors.New("campaign topic scope differs from the resolved Telegram group")
+	}
+	if err := group.Join(ctx); err != nil && !tgerr.Is(err, "USER_ALREADY_PARTICIPANT") {
+		return Chat{}, wrapRPC(err)
+	}
+	if topicID > 0 {
+		topics, err := h.api.MessagesGetForumTopicsByID(ctx, &tg.MessagesGetForumTopicsByIDRequest{
+			Peer: group.InputPeer(), Topics: []int{topicID},
+		})
+		if err != nil {
+			return Chat{}, wrapRPC(err)
+		}
+		if len(topics.Topics) != 1 {
+			return Chat{}, errors.New("campaign topic is unavailable")
+		}
+		topic, ok := topics.Topics[0].(*tg.ForumTopic)
+		if !ok || topic.ID != topicID || topic.Closed || topic.Hidden {
+			return Chat{}, errors.New("campaign topic is closed or unavailable")
+		}
+	}
+	return Chat{Title: group.VisibleName(), ID: group.ID(), peer: group, h: h, topic: topicID}, nil
+}
+
 func isInvite(ref string) bool {
 	r := strings.ToLower(ref)
 	return strings.Contains(r, "t.me/+") || strings.Contains(r, "t.me/joinchat/") || strings.HasPrefix(r, "tg://join") || strings.HasPrefix(r, "tg:join")
@@ -523,6 +566,9 @@ func (m *Manager) SendJoined(ctx context.Context, chat Chat, text string, img *I
 	}
 	peer := chat.peer.InputPeer()
 	b := message.NewSender(h.api).To(peer)
+	if chat.topic > 1 {
+		b.Reply(chat.topic)
+	}
 	var upd tg.UpdatesClass
 	styled := html.String(nil, text)
 	if img != nil {

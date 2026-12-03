@@ -65,13 +65,13 @@ export default function RunPage() {
               <span className="text-sm text-slate-400">
                 пауза на аккаунт {run.delay_min}–{run.delay_max} с
               </span>
-              <div className="ml-auto flex flex-wrap gap-2">
+              {run.campaign_channel_id ? <Link className="ml-auto text-sm text-sky-300 underline" href="/admin/news/ads/campaigns">Управление кампанией</Link> : <div className="ml-auto flex flex-wrap gap-2">
                 {run.status === "running" && <button type="button" className={button} disabled={busy} onClick={() => void act("pause")}>Пауза</button>}
                 {run.status === "paused" && <button type="button" className="rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-500 disabled:opacity-40" disabled={busy} onClick={() => void act("resume")}>Запустить</button>}
                 {run.failed > 0 && run.status !== "cancelled" && <button type="button" className={button} disabled={busy} onClick={() => void act("retry")}>Повторить ошибки ({run.failed})</button>}
                 {!!run.repeat_hours && <button type="button" className={button} disabled={busy} onClick={() => void act("stop-repeat")}>Остановить автоповтор ({run.repeat_hours} ч)</button>}
                 {(run.status === "running" || run.status === "paused") && <button type="button" className={button} disabled={busy} onClick={() => setConfirmCancel(true)}>Отменить</button>}
-              </div>
+              </div>}
             </div>
             {run.repeat_parent_id && <Link href={`/admin/news/ads/runs/${run.repeat_parent_id}`} className="text-sm text-sky-300 hover:underline">Автоповтор прохода #{run.repeat_parent_id}</Link>}
             {run.repeat_at && run.status !== "cancelled" && <p className="text-sm text-slate-400">Автоповтор с {new Date(run.repeat_at).toLocaleString("ru-RU")} после завершения прохода</p>}

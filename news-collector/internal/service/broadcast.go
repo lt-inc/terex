@@ -494,6 +494,9 @@ func (s *Service) ControlBroadcastRun(ctx context.Context, id int64, action stri
 	if err != nil {
 		return r, err
 	}
+	if r.CampaignChannelID != nil {
+		return r, fmt.Errorf("%w: manage this placement in the campaign", domain.ErrConflict)
+	}
 	switch action {
 	case "stop-repeat":
 		err = s.store.StopBroadcastRepeat(ctx, id)
@@ -578,6 +581,14 @@ func (s *Service) RunBroadcast(ctx context.Context) {
 			nextRepeatCheck = now.Add(20 * time.Second)
 			if err := s.store.QueueRepeatedBroadcast(ctx, now); err != nil {
 				s.log.Warn("broadcast: could not schedule repeated pass", "err", err)
+			}
+			if s.campaignDelivery {
+				queueCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				err := s.store.QueueCampaigns(queueCtx, now)
+				cancel()
+				if err != nil {
+					s.log.Warn("broadcast: could not schedule campaign placements", "err", err)
+				}
 			}
 			expired, err := s.store.ExpireBroadcastJoinWaits(ctx, now)
 			if err != nil {
@@ -748,9 +759,21 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		end(domain.SendFailed, "the advert's link is revoked")
 		return 0, false
 	}
-	if !chat.Eligible(ad.ChannelID) || (run.ChannelID != nil && *run.ChannelID != ad.ChannelID) {
+	campaign := run.CampaignChannelID != nil
+	if (!campaign && !chat.Eligible(ad.ChannelID)) || (run.ChannelID != nil && *run.ChannelID != ad.ChannelID) {
 		end(domain.SendSkipped, "the chat no longer belongs to the advertised channel")
 		return 0, false
+	}
+
+	if campaign {
+		if !s.campaignDelivery {
+			end(domain.SendSkipped, "Отправки кампании выключены.")
+			return 0, false
+		}
+		if err := s.checkBroadcastBeforeSend(ctx, send.ID); err != nil {
+			end(domain.SendSkipped, err.Error())
+			return 0, false
+		}
 	}
 
 	requeue := func(stage, reason string, wait time.Duration) (time.Duration, bool) {
@@ -794,15 +817,36 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 
 	// 1. Get into the chat. Watch only an opted-in, configured moderator.
 	var watch *userbot.SubscriptionWatch
-	if chat.ModeratorID > 0 && send.SubscriptionChannelID == nil {
+	if !campaign && chat.ModeratorID > 0 && send.SubscriptionChannelID == nil {
 		watch = bot.WatchSubscription(chat.ModeratorID)
 		if watch != nil {
 			defer watch.Close()
 		}
 	}
 	joinStarted := s.now()
-	info, err := bot.Join(ctx, chat.Ref)
+	var info userbot.Chat
+	if campaign {
+		type campaignJoiner interface {
+			JoinCampaignGroup(context.Context, string, int64, int) (userbot.Chat, error)
+		}
+		joiner, ok := bot.(campaignJoiner)
+		if !ok || chat.TelegramID == nil {
+			end(domain.SendSkipped, "Не удалось подтвердить Telegram ID площадки.")
+			return 0, false
+		}
+		topic, lookupErr := s.store.CampaignTopic(ctx, send.ID)
+		if lookupErr != nil {
+			return fail("campaign topic", lookupErr)
+		}
+		info, err = joiner.JoinCampaignGroup(ctx, chat.Ref, *chat.TelegramID, topic)
+	} else {
+		info, err = bot.Join(ctx, chat.Ref)
+	}
 	if userbot.IsJoinRequestSent(err) {
+		if campaign {
+			end(domain.SendFailed, "Площадка запросила одобрение вступления.")
+			return 0, true
+		}
 		return waitForJoin()
 	}
 	if err != nil {
