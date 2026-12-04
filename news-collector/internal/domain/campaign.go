@@ -35,11 +35,12 @@ type CampaignPlacement struct {
 }
 
 type CatalogSourceStats struct {
-	URL       string     `json:"url"`
-	UpdatedAt *time.Time `json:"updated_at"`
-	Entries   int        `json:"entries"`
-	Approved  int        `json:"approved"`
-	LastError string     `json:"last_error"`
+	URL           string     `json:"url"`
+	UpdatedAt     *time.Time `json:"updated_at"`
+	Entries       int        `json:"entries"`
+	Approved      int        `json:"approved"`
+	LastError     string     `json:"last_error"`
+	GitHubLicense string     `json:"github_license,omitempty"`
 }
 
 type CampaignOverview struct {

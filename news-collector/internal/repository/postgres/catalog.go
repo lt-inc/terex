@@ -11,6 +11,7 @@ import (
 const catalogMigration = `
 CREATE TABLE IF NOT EXISTS news_collector.chat_catalog_sources (
  url text PRIMARY KEY, refreshed_at timestamptz, last_error text NOT NULL DEFAULT '');
+ALTER TABLE news_collector.chat_catalog_sources ADD COLUMN IF NOT EXISTS github_license text NOT NULL DEFAULT '';
 CREATE TABLE IF NOT EXISTS news_collector.chat_catalog_entries (
  source text NOT NULL REFERENCES news_collector.chat_catalog_sources(url) ON DELETE CASCADE,
  ref text NOT NULL, page_url text NOT NULL, title text NOT NULL, description text NOT NULL,
@@ -29,22 +30,53 @@ CREATE INDEX IF NOT EXISTS news_catalog_permissions_channel ON news_collector.ch
 
 // KeepCatalogSources removes both stale search records and permissions for deleted or
 // reconfigured sources. Only successful snapshots replace an active source.
-func (s *Store) KeepCatalogSources(ctx context.Context, urls, authorities []string) error {
+func (s *Store) KeepCatalogSources(ctx context.Context, urls, authorities []string, discoverGitHub bool) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `DELETE FROM news_collector.chat_catalog_sources WHERE NOT (url=ANY($1::text[]))`, urls); err != nil {
+	if _, err = tx.Exec(ctx, `DELETE FROM news_collector.chat_catalog_sources
+ WHERE NOT (url=ANY($1::text[])) AND (github_license='' OR NOT $2)`, urls, discoverGitHub); err != nil {
 		return err
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM news_collector.chat_catalog_permissions WHERE NOT (source=ANY($1::text[]))`, authorities); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO news_collector.chat_catalog_sources(url) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, urls); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO news_collector.chat_catalog_sources(url) SELECT unnest($1::text[])
+ ON CONFLICT (url) DO UPDATE SET github_license='' WHERE chat_catalog_sources.github_license<>''`, urls); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *Store) CatalogSearchTopics(ctx context.Context) ([]string, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT trim(p.phrase) AS topic
+ FROM news_collector.chat_search_profiles CROSS JOIN LATERAL unnest(phrases) AS p(phrase)
+ WHERE trim(p.phrase) <> '' ORDER BY topic`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var topics []string
+	for rows.Next() {
+		var topic string
+		if err = rows.Scan(&topic); err != nil {
+			return nil, err
+		}
+		topics = append(topics, topic)
+	}
+	return topics, rows.Err()
+}
+
+func (s *Store) PruneGitHubCatalogs(ctx context.Context) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM news_collector.chat_catalog_sources WHERE url IN (
+ SELECT url FROM news_collector.chat_catalog_sources
+ WHERE github_license<>'' AND refreshed_at<now()-interval '30 days'
+ UNION ALL
+ (SELECT url FROM news_collector.chat_catalog_sources WHERE github_license<>''
+  ORDER BY refreshed_at DESC NULLS LAST,url OFFSET 60))`)
+	return err
 }
 
 func (s *Store) CatalogRefreshError(ctx context.Context, source, message string) error {
@@ -57,8 +89,8 @@ func (s *Store) CatalogSourceStats(ctx context.Context, channelID int64) ([]doma
  (SELECT count(*) FROM news_collector.chat_catalog_entries e WHERE e.source=s.url),
  (SELECT count(*) FROM news_collector.chat_catalog_permissions p
  WHERE p.source=s.url AND p.channel_id=$1 AND p.valid_from<=now() AND p.expires_at>now()
- AND s.refreshed_at>now()-interval '45 minutes'),s.last_error
- FROM news_collector.chat_catalog_sources s ORDER BY s.url`, channelID)
+ AND s.refreshed_at>now()-interval '45 minutes'),s.last_error,s.github_license
+ FROM news_collector.chat_catalog_sources s ORDER BY (s.github_license<>''),s.url`, channelID)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +98,7 @@ func (s *Store) CatalogSourceStats(ctx context.Context, channelID int64) ([]doma
 	out := []domain.CatalogSourceStats{}
 	for rows.Next() {
 		var x domain.CatalogSourceStats
-		if err = rows.Scan(&x.URL, &x.UpdatedAt, &x.Entries, &x.Approved, &x.LastError); err != nil {
+		if err = rows.Scan(&x.URL, &x.UpdatedAt, &x.Entries, &x.Approved, &x.LastError, &x.GitHubLicense); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -75,14 +107,27 @@ func (s *Store) CatalogSourceStats(ctx context.Context, channelID int64) ([]doma
 }
 
 func (s *Store) ReplaceCatalog(ctx context.Context, source string, entries []domain.CatalogEntry, permissions []domain.CatalogPermission) error {
+	return s.replaceCatalog(ctx, source, "", entries, permissions)
+}
+
+func (s *Store) ReplaceGitHubCatalog(ctx context.Context, source, license string, entries []domain.CatalogEntry) error {
+	return s.replaceCatalog(ctx, source, license, entries, nil)
+}
+
+func (s *Store) replaceCatalog(ctx context.Context, source, githubLicense string, entries []domain.CatalogEntry, permissions []domain.CatalogPermission) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `INSERT INTO news_collector.chat_catalog_sources(url,refreshed_at) VALUES($1,now())
- ON CONFLICT(url) DO UPDATE SET refreshed_at=now(),last_error=''`, source); err != nil {
+	result, err := tx.Exec(ctx, `INSERT INTO news_collector.chat_catalog_sources(url,refreshed_at,github_license) VALUES($1,now(),$2)
+ ON CONFLICT(url) DO UPDATE SET refreshed_at=now(),last_error='',github_license=excluded.github_license
+ WHERE excluded.github_license='' OR chat_catalog_sources.github_license<>''`, source, githubLicense)
+	if err != nil {
 		return err
+	}
+	if result.RowsAffected() == 0 {
+		return nil
 	}
 	if _, err = tx.Exec(ctx, `DELETE FROM news_collector.chat_catalog_entries WHERE source=$1`, source); err != nil {
 		return err

@@ -12,6 +12,7 @@ import (
 
 const catalogProviderName = "Каталоги Terex"
 const catalogRefresh = 15 * time.Minute
+const githubCatalogRefresh = 6 * time.Hour
 
 type catalogSearcher struct {
 	store *postgres.Store
@@ -39,6 +40,54 @@ func (p catalogSearcher) Search(ctx context.Context, phrase, language string) ([
 
 func (s *Service) WithCatalogSearch() {
 	s.WithChatSearch(catalogSearcher{store: s.store})
+}
+
+func (s *Service) RunGitHubChatCatalog(ctx context.Context, client *http.Client) {
+	ticker := time.NewTicker(githubCatalogRefresh)
+	defer ticker.Stop()
+	for page := 1; ctx.Err() == nil; page = page%3 + 1 {
+		s.refreshGitHubCatalogs(ctx, client, page)
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (s *Service) refreshGitHubCatalogs(ctx context.Context, client *http.Client, page int) {
+	dbCtx, closeDB := context.WithTimeout(ctx, 10*time.Second)
+	topics, err := s.store.CatalogSearchTopics(dbCtx)
+	closeDB()
+	if err != nil {
+		s.log.Warn("could not load chat catalog topics", "err", err)
+	}
+	var topic string
+	if len(topics) > 0 {
+		slot := time.Now().Unix() / int64(githubCatalogRefresh/time.Second)
+		topic = topics[slot%int64(len(topics))]
+	}
+	readCtx, closeRead := context.WithTimeout(ctx, 3*time.Minute)
+	catalogs, err := discovery.DiscoverGitHubCatalogs(readCtx, client, discovery.GitHubCatalogQueries(topic), page)
+	closeRead()
+	if err != nil && ctx.Err() == nil {
+		s.log.Warn("GitHub chat catalog discovery incomplete", "err", err)
+	}
+	writeCtx, closeWrite := context.WithTimeout(ctx, time.Minute)
+	defer closeWrite()
+	var saved, links int
+	for _, catalog := range catalogs {
+		if err := s.store.ReplaceGitHubCatalog(writeCtx, catalog.URL, catalog.License, catalog.Entries); err != nil {
+			s.log.Warn("failed to index GitHub chat catalog", "source", catalog.URL, "err", err)
+			continue
+		}
+		saved++
+		links += len(catalog.Entries)
+	}
+	if err := s.store.PruneGitHubCatalogs(writeCtx); err != nil && ctx.Err() == nil {
+		s.log.Warn("failed to prune GitHub chat catalogs", "err", err)
+	}
+	s.log.Info("GitHub chat catalog discovery finished", "page", page, "catalogs", saved, "links", links)
 }
 
 func (s *Service) RunChatCatalog(ctx context.Context, client *http.Client, sources []discovery.CatalogSource) {

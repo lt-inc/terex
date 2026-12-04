@@ -144,20 +144,26 @@ func main() {
 			placementAuthorities = append(placementAuthorities, source.URL)
 		}
 	}
+	searchProvider := strings.ToLower(strings.TrimSpace(os.Getenv("NEWS_CHAT_SEARCH_PROVIDER")))
+	githubDiscovery, _ := strconv.ParseBool(os.Getenv("NEWS_CHAT_CATALOG_GITHUB_DISCOVERY"))
+	githubDiscovery = githubDiscovery && searchProvider == "catalog"
 	catalogCtx, catalogDone := context.WithTimeout(ctx, 10*time.Second)
-	err = store.KeepCatalogSources(catalogCtx, sourceURLs, placementAuthorities)
+	err = store.KeepCatalogSources(catalogCtx, sourceURLs, placementAuthorities, githubDiscovery)
 	catalogDone()
 	if err != nil {
 		fatal(log, "could not reconcile chat catalog sources", "err", err)
 	}
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("NEWS_CHAT_SEARCH_PROVIDER"))) {
+	switch searchProvider {
 	case "chatcrawler":
 		svc.WithChatSearch(discovery.NewChatCrawler())
 		go svc.RunChatSearch(ctx)
 	case "catalog":
-		if len(sources) > 0 {
+		if len(sources) > 0 || githubDiscovery {
 			svc.WithCatalogSearch()
 			go svc.RunChatSearch(ctx)
+		}
+		if githubDiscovery {
+			go svc.RunGitHubChatCatalog(ctx, web)
 		}
 	case "", "off":
 	default:

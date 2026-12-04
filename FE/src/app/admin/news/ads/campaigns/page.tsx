@@ -159,6 +159,7 @@ function CampaignEditor({ channel, ads }: { channel: number; ads: NewsAdPost[] }
       {data.sources.length > 0 && <ul className="divide-y divide-slate-700 rounded-xl border border-slate-700">
         {data.sources.map((s) => <li key={s.url} className="grid gap-1 p-3 text-sm">
           <a className="break-all text-sky-300 underline" href={s.url} target="_blank" rel="noreferrer">{s.url}</a>
+          {s.github_license && <span className="text-xs text-slate-400">Найден автоматически на GitHub · {s.github_license}</span>}
           <span className="text-slate-300">Записей {s.entries} · разрешений для канала {s.approved} · обновление {displayDate(s.updated_at)}</span>
           {s.last_error && <span className="text-amber-300">{s.last_error}</span>}
         </li>)}

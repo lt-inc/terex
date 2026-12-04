@@ -180,6 +180,7 @@ export interface CampaignOverview extends BroadcastCampaign {
     entries: number;
     approved: number;
     last_error: string;
+    github_license?: string;
   }[];
   placements: {
     ref: string;

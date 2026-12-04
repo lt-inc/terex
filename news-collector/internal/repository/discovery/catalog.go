@@ -152,7 +152,7 @@ func telegramRef(value string) string {
 	}
 }
 
-// FetchCatalog accepts only URLs configured by an operator. The caller supplies a
+// FetchCatalog loads a catalog configured by an operator. The caller supplies a
 // public-only client; redirects cannot expand the configured crawl.
 func FetchCatalog(ctx context.Context, client *http.Client, source CatalogSource) (CatalogSnapshot, error) {
 	u, err := sourceURL(source.URL)
@@ -175,6 +175,10 @@ func FetchCatalog(ctx context.Context, client *http.Client, source CatalogSource
 	return makeSnapshot(rows, grants, source, source.URL), nil
 }
 
+type catalogHTTPError int
+
+func (e catalogHTTPError) Error() string { return fmt.Sprintf("catalog returned HTTP %d", int(e)) }
+
 func catalogGet(ctx context.Context, client *http.Client, u *url.URL) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
@@ -187,7 +191,7 @@ func catalogGet(ctx context.Context, client *http.Client, u *url.URL) ([]byte, e
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("catalog returned HTTP %d", res.StatusCode)
+		return nil, catalogHTTPError(res.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(res.Body, catalogBytes+1))
 	if err != nil || len(body) > catalogBytes {

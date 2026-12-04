@@ -58,6 +58,7 @@ func TestCampaignQueuesOnlyCurrentAuthorizedSlot(t *testing.T) {
 		AllowText: true, RepeatHours: 24, ValidFrom: now.Add(-time.Hour), ExpiresAt: now.Add(48 * time.Hour),
 	}
 	must(s.ReplaceCatalog(ctx, source, rows, []domain.CatalogPermission{permission}))
+	must(s.ReplaceGitHubCatalog(ctx, source, "MIT", nil))
 	found, err := s.SearchCatalog(ctx, "НЕЙРОСЕТИ", "ru")
 	must(err)
 	if len(found) != 2 || found[0].Members != 900 {
