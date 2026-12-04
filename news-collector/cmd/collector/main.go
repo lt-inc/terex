@@ -133,19 +133,50 @@ func main() {
 	prometheus.MustRegister(svc.MetricsCollector())
 	go svc.Run(ctx)
 	go svc.RunAdTracker(ctx)
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("NEWS_CHAT_SEARCH_PROVIDER"))) {
+	sources, err := discovery.ParseCatalogSources(os.Getenv("NEWS_CHAT_CATALOG_SOURCES"))
+	if err != nil {
+		log.Warn("chat catalog configuration rejected", "err", err)
+	}
+	sourceURLs, placementAuthorities := []string{}, []string{}
+	for _, source := range sources {
+		sourceURLs = append(sourceURLs, source.URL)
+		if source.PlacementAuthority {
+			placementAuthorities = append(placementAuthorities, source.URL)
+		}
+	}
+	searchProvider := strings.ToLower(strings.TrimSpace(os.Getenv("NEWS_CHAT_SEARCH_PROVIDER")))
+	githubDiscovery, _ := strconv.ParseBool(os.Getenv("NEWS_CHAT_CATALOG_GITHUB_DISCOVERY"))
+	githubDiscovery = githubDiscovery && searchProvider == "catalog"
+	catalogCtx, catalogDone := context.WithTimeout(ctx, 10*time.Second)
+	err = store.KeepCatalogSources(catalogCtx, sourceURLs, placementAuthorities, githubDiscovery)
+	catalogDone()
+	if err != nil {
+		fatal(log, "could not reconcile chat catalog sources", "err", err)
+	}
+	switch searchProvider {
 	case "chatcrawler":
 		svc.WithChatSearch(discovery.NewChatCrawler())
 		go svc.RunChatSearch(ctx)
+	case "catalog":
+		if len(sources) > 0 || githubDiscovery {
+			svc.WithCatalogSearch()
+			go svc.RunChatSearch(ctx)
+		}
+		if githubDiscovery {
+			go svc.RunGitHubChatCatalog(ctx, web)
+		}
 	case "", "off":
 	default:
 		log.Warn("chat search disabled: unknown provider")
 	}
+	go svc.RunChatCatalog(ctx, web, sources)
 
 	// The userbot (a Telegram user account) posts adverts into chats. Without API id/hash and the secret key
 	// (the session is stored encrypted) it stays off and the panel says so.
 	apiID, _ := strconv.Atoi(os.Getenv("USERBOT_API_ID"))
 	if apiID != 0 && os.Getenv("USERBOT_API_HASH") != "" {
+		campaignDelivery, _ := strconv.ParseBool(os.Getenv("NEWS_CHAT_CAMPAIGN_SEND_ENABLED"))
+		svc.WithCampaignDelivery(campaignDelivery && len(placementAuthorities) > 0)
 		if sealer == nil {
 			fatal(log, "USERBOT_API_ID needs NEWS_SECRET_KEY: the account session is stored encrypted")
 		}

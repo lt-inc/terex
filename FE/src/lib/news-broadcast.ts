@@ -1,6 +1,8 @@
 import { request } from "./api";
 import type {
   BroadcastChat,
+  BroadcastCampaign,
+  CampaignOverview,
   BroadcastImportResult,
   BroadcastRun,
   BroadcastRunDetail,
@@ -47,6 +49,10 @@ export const chatLink = (ref: string) => ref.startsWith("@") ? `https://t.me/${r
 export const chatMatches = (chat: BroadcastChat, query: string) => `${chat.title} ${chat.ref}`.toLowerCase().includes(query.trim().toLowerCase());
 export const chatEligible = (chat: BroadcastChat, channel: number) => channel > 0 && chat.enabled && (chat.all_channels || chat.channel_ids?.includes(channel));
 export const toggleID = (ids: number[], id: number) => ids.includes(id) ? ids.filter((v) => v !== id) : [...ids, id];
+
+export const fetchCampaign = (id: number, signal?: AbortSignal) => request<CampaignOverview>(`${base}/campaigns/${id}`, { signal });
+export const saveCampaign = (input: BroadcastCampaign) =>
+  request<CampaignOverview>(`${base}/campaigns/${input.channel_id}`, json("PUT", input));
 
 export const fetchBroadcastRuns = (signal?: AbortSignal) => request<BroadcastRun[]>(`${base}/runs`, { signal });
 export const fetchBroadcastRun = (id: number, signal?: AbortSignal) => request<BroadcastRunDetail>(`${base}/runs/${id}`, { signal });

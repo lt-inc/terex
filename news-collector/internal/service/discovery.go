@@ -119,13 +119,19 @@ func (s *Service) searchStep(ctx context.Context) {
 		found, calls, err := s.chatSearch.Search(ctx, phrase, p.Language)
 		requests += calls
 		for _, v := range found {
-			if v.Type != "group" || v.Members < minSearchMembers || !usernameRe.MatchString(strings.TrimPrefix(v.Username, "@")) {
+			catalog := j.Provider == catalogProviderName
+			isCandidate := catalog && v.Type == "candidate"
+			countOK := v.Members >= minSearchMembers || catalog && v.Members == 0
+			if (v.Type != "group" && !isCandidate) || !countOK || !usernameRe.MatchString(strings.TrimPrefix(v.Username, "@")) {
 				continue
 			}
 			ref, _ := NormalizeChatRef(v.Username)
-			members := v.Members
 			f := postgres.Finding{Ref: ref, Title: shortText(v.Title, 160), ChannelID: j.ChannelID, Source: j.Provider,
-				SourceURL: safeSourceURL(v.URL), FoundAt: s.now(), Phrases: []string{phrase}, MemberCount: &members}
+				SourceURL: safeSourceURL(v.URL, catalog), FoundAt: s.now(), Phrases: []string{phrase}}
+			if v.Members > 0 {
+				members := v.Members
+				f.MemberCount = &members
+			}
 			if v.ID > 0 {
 				id := v.ID
 				f.TelegramID = &id
@@ -185,9 +191,10 @@ func shortText(s string, n int) string {
 	return string(r)
 }
 
-func safeSourceURL(raw string) string {
+func safeSourceURL(raw string, catalog bool) string {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() != "chatcrawler.app" || u.User != nil || u.Port() != "" {
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Port() != "" ||
+		(u.Hostname() != "chatcrawler.app" && !catalog) {
 		return ""
 	}
 	return u.String()

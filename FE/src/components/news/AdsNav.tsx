@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   ["/admin/news/ads", "Посты", true],
   ["/admin/news/ads/runs", "Проходы", false],
+  ["/admin/news/ads/campaigns", "Кампании", false],
   ["/admin/news/ads/chats", "Чаты", false],
   ["/admin/news/ads/discovery", "Поиск чатов", false],
   ["/admin/news/ads/userbot", "Юзербот", false],

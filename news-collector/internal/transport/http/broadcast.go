@@ -33,6 +33,8 @@ func registerBroadcast(api *http.ServeMux, a *API) {
 	api.HandleFunc("DELETE /api/broadcast/chats/{id}", a.deleteBroadcastChat)
 	api.HandleFunc("POST /api/broadcast/chats/{id}/restore", a.restoreBroadcastChat)
 
+	api.HandleFunc("GET /api/broadcast/campaigns/{id}", a.broadcastCampaign)
+	api.HandleFunc("PUT /api/broadcast/campaigns/{id}", a.broadcastCampaign)
 	api.HandleFunc("GET /api/broadcast/runs", a.listBroadcastRuns)
 	api.HandleFunc("POST /api/broadcast/runs", a.createBroadcastRun)
 	api.HandleFunc("GET /api/broadcast/runs/{id}", a.getBroadcastRun)

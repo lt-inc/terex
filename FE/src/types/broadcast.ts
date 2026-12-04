@@ -51,6 +51,7 @@ export interface BroadcastRunAd {
 }
 
 export interface BroadcastRun {
+  campaign_channel_id?: number;
   repeat_hours?: number;
   include_new_chats?: boolean;
   repeat_at?: string | null;
@@ -160,6 +161,37 @@ export interface ChatSearchProfile {
     added: number;
     error: string;
   } | null;
+}
+
+export type CampaignMode = "preview" | "active" | "paused";
+
+export interface BroadcastCampaign {
+  channel_id: number;
+  ad_post_id: number;
+  mode: CampaignMode;
+  interval_hours: number;
+}
+
+export interface CampaignOverview extends BroadcastCampaign {
+  delivery_enabled: boolean;
+  sources: {
+    url: string;
+    updated_at: string | null;
+    entries: number;
+    approved: number;
+    last_error: string;
+    github_license?: string;
+  }[];
+  placements: {
+    ref: string;
+    title: string;
+    rules_url: string;
+    topic_id: number;
+    status: string;
+    next_at: string | null;
+    last_run_id: number | null;
+    source_url: string;
+  }[];
 }
 
 export interface ChatFinding {
