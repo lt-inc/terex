@@ -194,7 +194,7 @@ func main() {
 	started := time.Now()
 	server := &http.Server{
 		Addr:              env("HTTP_ADDR", ":8080"),
-		Handler:           transport.Handler(&transport.API{Svc: svc, Token: token, SiteToken: os.Getenv("NEWS_SITE_TOKEN"), Log: log, Started: started}),
+		Handler:           transport.Handler(&transport.API{Svc: svc, Token: token, SiteToken: os.Getenv("NEWS_SITE_TOKEN"), MembershipToken: os.Getenv("NEWS_MEMBERSHIP_TOKEN"), Log: log, Started: started}),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 6 * time.Minute, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
 	go func() {

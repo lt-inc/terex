@@ -136,6 +136,18 @@ func (c *Client) GetChat(ctx context.Context, token, chatID string) (Chat, error
 type Member struct {
 	Status         string `json:"status"`
 	CanPostMessage *bool  `json:"can_post_messages"`
+	IsMember       *bool  `json:"is_member"` // only set for "restricted": such a user may still be in the chat
+}
+
+// Joined reports whether the user is currently in the chat.
+func (m Member) Joined() bool {
+	switch m.Status {
+	case "creator", "administrator", "member":
+		return true
+	case "restricted":
+		return m.IsMember != nil && *m.IsMember
+	}
+	return false
 }
 
 func (c *Client) GetMember(ctx context.Context, token, chatID string, userID int64) (Member, error) {

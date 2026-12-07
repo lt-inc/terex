@@ -294,3 +294,11 @@ cd FE && npm test
 ```
 
 Сквозной тест поднимает фейковые ленту, OpenRouter и Telegram и проходит весь путь: статьи → сюжет из двух изданий → черновик → правка → апрув → сообщение в Telegram; отдельно проверяются отказ Telegram (бот удалён из канала) и работа без ключа LLM.
+
+## Проверка подписки (FREE+ в Legendary AI)
+
+`GET /public/membership?telegram_id=<id>` (Bearer `NEWS_MEMBERSHIP_TOKEN`, отдельный от `NEWS_SERVICE_TOKEN`: открывает только этот вызов, админка новостей по нему недоступна).
+Для каждого канала со статусом `ok` его бот делает `getChatMember`; ответ: `{all, total, joined, uncertain, channels:[{title, link, joined}]}`.
+`all` — подписан на **все** рабочие каналы (каналы со статусом `error` не считаются; без рабочих каналов `all=false`). `uncertain` — Telegram не ответил по какому-то каналу (flood-контроль, сбой):
+вызывающий не должен кэшировать отрицательный результат. Токен не задан — маршрут отвечает 401. Использует `legendary-ai-be` (`NEWS_COLLECTOR_URL`, `NEWS_COLLECTOR_TOKEN`).
+
