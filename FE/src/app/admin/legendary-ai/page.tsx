@@ -75,12 +75,12 @@ export default function LegendaryAIPage() {
           <h2 className="text-base font-semibold">Настройки сайта</h2>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <label className="text-xs text-slate-400">Наценка (×)
-              <input type="number" step="0.05" min={1} max={20} className={field} value={settings.markup} onChange={(e) => set("markup", Number(e.target.value))} />
-              <span className="mt-1 block">1.3 = клиент платит на 30% больше, чем списал OpenRouter</span>
+              <input type="number" step="0.05" min={1} max={20} className={field} value={settings.markup} disabled readOnly />
+              <span className="mt-1 block">Меняется в ltID: Admin → Legendary AI → Кредиты и заказы</span>
             </label>
             <label className="text-xs text-slate-400">Кредитов за $1 расхода
-              <input type="number" step="1" min={1} className={field} value={settings.credits_per_usd} onChange={(e) => set("credits_per_usd", Number(e.target.value))} />
-              <span className="mt-1 block">Курс «внутренней валюты»; цены в каталоге пересчитываются сами</span>
+              <input type="number" step="1" min={1} className={field} value={settings.credits_per_usd} disabled readOnly />
+              <span className="mt-1 block">Меняется в ltID, там же, где цены пакетов</span>
             </label>
             <label className="text-xs text-slate-400">Минимальный баланс для запроса (милликредитов)
               <input type="number" step="100" min={0} className={field} value={settings.min_balance_milli} onChange={(e) => set("min_balance_milli", Number(e.target.value))} />
