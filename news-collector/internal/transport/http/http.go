@@ -24,8 +24,11 @@ type API struct {
 	Token string
 	// SiteToken guards the read-only /public/site API used by the public website; empty disables it.
 	SiteToken string
-	Log       *slog.Logger
-	Started   time.Time
+	// MembershipToken guards GET /public/membership (is this Telegram user subscribed to all channels), used by
+	// Legendary AI; empty disables it.
+	MembershipToken string
+	Log             *slog.Logger
+	Started         time.Time
 }
 
 func Handler(a *API) http.Handler {
@@ -89,6 +92,8 @@ func Handler(a *API) http.Handler {
 
 	mux.Handle("/api/", a.auth(api))
 	mux.Handle("/public/site/", a.authToken(a.SiteToken, siteRoutes(a)))
+	// Legendary AI (FREE+ plan) may only ask this one question, with its own token: it cannot touch channels or posts.
+	mux.Handle("GET /public/membership", a.authToken(a.MembershipToken, http.HandlerFunc(a.membership)))
 	return mux
 }
 
@@ -270,6 +275,21 @@ func (a *API) fetchSource(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- channels ----
+
+// membership answers "is this Telegram user subscribed to every working channel?" for Legendary AI's FREE+ tier.
+func (a *API) membership(w http.ResponseWriter, r *http.Request) {
+	tg, err := strconv.ParseInt(r.URL.Query().Get("telegram_id"), 10, 64)
+	if err != nil || tg <= 0 {
+		write(w, http.StatusBadRequest, map[string]string{"error": "telegram_id is required"})
+		return
+	}
+	out, err := a.Svc.Membership(r.Context(), tg)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, http.StatusOK, out)
+}
 
 func (a *API) listChannels(w http.ResponseWriter, r *http.Request) {
 	out, err := a.Svc.ListChannels(r.Context())

@@ -74,3 +74,30 @@ func TestMetricsEndpointIsScrapableWithoutToken(t *testing.T) {
 		t.Fatal("metrics must not leak secrets")
 	}
 }
+
+func TestMembershipUsesItsOwnToken(t *testing.T) {
+	svc := service.New(service.DefaultConfig(), nil, nil, nil, llm.New("", "", ""), nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(Handler(&API{Svc: svc, Token: "admin-token", MembershipToken: "member-token", Log: slog.Default(), Started: time.Now()}))
+	defer srv.Close()
+	get := func(path, auth string) int {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if get("/public/membership?telegram_id=1", "Bearer admin-token") != 401 || get("/public/membership?telegram_id=1", "") != 401 {
+		t.Error("the admin token must not open the membership route, and no token must not either")
+	}
+	if get("/api/channels", "Bearer member-token") != 401 {
+		t.Error("the membership token must not open the admin API")
+	}
+	if get("/public/membership?telegram_id=abc", "Bearer member-token") != 400 {
+		t.Error("a bad telegram_id is a 400 once authenticated")
+	}
+}
