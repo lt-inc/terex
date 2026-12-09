@@ -77,3 +77,23 @@ test("margin and aggregation", () => {
   assert.deepEqual(lai.byModel(rows).map((r) => [r.model, r.requests]), [["b/y", 1], ["a/x", 3]]);
   assert.deepEqual(lai.byDay(rows).map((r) => [r.day, r.requests]), [["2026-11-02", 3], ["2026-11-01", 1]]);
 });
+
+test("bot settings routes are allow-listed; presets may carry a bigger body than the rest", async () => {
+  for (const p of ["search", "documents", "presets"]) {
+    assert.equal(proxy.legendaryTarget(base.url, [p], "").href, `http://legendary-ai-be.admin.svc:8080/internal/admin/${p}`);
+  }
+  const seen = [];
+  const ok = async (url, init) => { seen.push(init.body.length); return new Response("{}", { status: 200 }); };
+  const big = JSON.stringify({ presets: [{ prompt: "я".repeat(60 * 1024) }] });
+  assert.equal((await proxy.proxyLegendaryAI(req("PUT", "presets", { body: big }), ["presets"], base, ok)).status, 200);
+  assert.equal((await proxy.proxyLegendaryAI(req("PUT", "search", { body: big }), ["search"], base, ok)).status, 413);
+  assert.equal((await proxy.proxyLegendaryAI(req("DELETE", "presets"), ["presets"], base, ok)).status, 405);
+});
+
+test("movePreset swaps within a kind and never crosses into the other one", () => {
+  const p = (kind, slug) => ({ kind, slug, emoji: "", title: slug, prompt: "x", enabled: true });
+  const list = [p("role", "a"), p("style", "s"), p("role", "b"), p("style", "t")];
+  assert.deepEqual(lai.movePreset(list, 2, -1).map((x) => x.slug), ["b", "s", "a", "t"]);
+  assert.deepEqual(lai.movePreset(list, 0, -1).map((x) => x.slug), ["a", "s", "b", "t"]);
+  assert.deepEqual(lai.movePreset(list, 3, 1).map((x) => x.slug), ["a", "s", "b", "t"]);
+});
