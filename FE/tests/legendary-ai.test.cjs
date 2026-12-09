@@ -79,7 +79,7 @@ test("margin and aggregation", () => {
 });
 
 test("bot settings routes are allow-listed; presets may carry a bigger body than the rest", async () => {
-  for (const p of ["search", "documents", "presets"]) {
+  for (const p of ["search", "documents", "presets", "api-limits"]) {
     assert.equal(proxy.legendaryTarget(base.url, [p], "").href, `http://legendary-ai-be.admin.svc:8080/internal/admin/${p}`);
   }
   const seen = [];

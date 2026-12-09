@@ -66,3 +66,7 @@ export interface LAIPreset {
   prompt: string;
   enabled: boolean;
 }
+
+export interface LAIApiLimits {
+  free_daily_tokens: number; // tokens per user per Moscow day in the API's FREE mode (0 = the mode is closed)
+}

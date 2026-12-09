@@ -1,9 +1,9 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import {
-  fetchLAIDocuments, fetchLAIPresets, fetchLAISearch, movePreset, saveLAIDocuments, saveLAIPresets, saveLAISearch,
+  fetchLAIApiLimits, saveLAIApiLimits, fetchLAIDocuments, fetchLAIPresets, fetchLAISearch, movePreset, saveLAIDocuments, saveLAIPresets, saveLAISearch,
 } from "@/lib/legendary-ai";
-import type { LAIDocuments, LAIPreset, LAIPresetKind, LAISearch } from "@/types/legendary-ai";
+import type { LAIApiLimits, LAIDocuments, LAIPreset, LAIPresetKind, LAISearch } from "@/types/legendary-ai";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const field = "w-full rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm";
@@ -14,17 +14,18 @@ const KIND_TITLE: Record<LAIPresetKind, string> = { role: "Роли чата", s
 export default function BotSettings() {
   const [search, setSearch] = useState<LAISearch | null>(null);
   const [docs, setDocs] = useState<LAIDocuments | null>(null);
+  const [apiLim, setApiLim] = useState<LAIApiLimits | null>(null);
   const [presets, setPresets] = useState<LAIPreset[] | null>(null);
-  const [saved, setSaved] = useState<{ search: string; docs: string; presets: string }>({ search: "", docs: "", presets: "" });
+  const [saved, setSaved] = useState<{ search: string; docs: string; presets: string; api: string }>({ search: "", docs: "", presets: "", api: "" });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [s, d, p] = await Promise.all([fetchLAISearch(), fetchLAIDocuments(), fetchLAIPresets()]);
-      setSearch(s.search); setDocs(d.documents); setPresets(p.presets);
-      setSaved({ search: JSON.stringify(s.search), docs: JSON.stringify(d.documents), presets: JSON.stringify(p.presets) });
+      const [s, d, p, a] = await Promise.all([fetchLAISearch(), fetchLAIDocuments(), fetchLAIPresets(), fetchLAIApiLimits()]);
+      setSearch(s.search); setDocs(d.documents); setPresets(p.presets); setApiLim(a.api_limits);
+      setSaved({ search: JSON.stringify(s.search), docs: JSON.stringify(d.documents), presets: JSON.stringify(p.presets), api: JSON.stringify(a.api_limits) });
     } catch (e) { setError(msg(e)); }
   }, []);
   // Initial fetch; state is set after the awaited requests.
@@ -88,6 +89,19 @@ export default function BotSettings() {
           <div><button type="button" className={btn} disabled={busy !== null || JSON.stringify(docs) === saved.docs}
             onClick={() => void run("docs", async () => { const r = await saveLAIDocuments(docs); setDocs(r.documents); setSaved((s) => ({ ...s, docs: JSON.stringify(r.documents) })); })}>
             {busy === "docs" ? "Сохраняю…" : "Сохранить документы"}</button></div>
+        </div>
+      )}
+
+      {apiLim && (
+        <div className="flex flex-col gap-3">
+          <h3 className="text-sm font-semibold">API: режим FREE</h3>
+          <label className="max-w-sm text-xs text-slate-400">Токенов в день на пользователя
+            <input type="number" min={0} step={10000} className={field} value={apiLim.free_daily_tokens} onChange={(e) => setApiLim({ free_daily_tokens: Number(e.target.value) })} />
+            <span className="mt-1 block">Промпт и ответ вместе, день по Москве. Лимит проверяется перед запросом, поэтому последний запрос может выйти за него. 0 закрывает режим legendary-ai/free</span>
+          </label>
+          <div><button type="button" className={btn} disabled={busy !== null || JSON.stringify(apiLim) === saved.api}
+            onClick={() => void run("api", async () => { const r = await saveLAIApiLimits(apiLim); setApiLim(r.api_limits); setSaved((s) => ({ ...s, api: JSON.stringify(r.api_limits) })); })}>
+            {busy === "api" ? "Сохраняю…" : "Сохранить лимит"}</button></div>
         </div>
       )}
 
