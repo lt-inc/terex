@@ -43,3 +43,26 @@ export interface LAISpend {
   top_users: { user_id: string; requests: number; upstream_usd: number; charged_milli: number }[];
   settings: LAISettings;
 }
+
+export interface LAISearch {
+  daily_per_user: number; // searches per user per day; 0 turns the tool off
+  results: number; // pages one search brings back
+  model: string; // the cheap model that reads the pages
+}
+
+export interface LAIDocuments {
+  max_mb: number;
+  context_chars: number; // characters of documents sent with one question
+  keep: number; // documents held by a dialogue at once
+}
+
+export type LAIPresetKind = "role" | "style";
+
+export interface LAIPreset {
+  kind: LAIPresetKind;
+  slug: string;
+  emoji: string;
+  title: string;
+  prompt: string;
+  enabled: boolean;
+}

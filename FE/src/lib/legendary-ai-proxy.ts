@@ -11,12 +11,16 @@ export interface LegendaryAIConfig {
 }
 
 // Allow-list: only what the panel needs, with the methods it needs. Anything else is a 404.
-const ROUTES: { path: string; methods: string[] }[] = [
+const ROUTES: { path: string; methods: string[]; maxBody?: number }[] = [
   { path: "settings", methods: ["GET", "PUT"] },
   { path: "openrouter", methods: ["GET"] },
   { path: "openrouter/key", methods: ["PUT", "DELETE"] },
   { path: "spend", methods: ["GET"] },
+  { path: "search", methods: ["GET", "PUT"] },
+  { path: "documents", methods: ["GET", "PUT"] },
+  { path: "presets", methods: ["GET", "PUT"], maxBody: 512 * 1024 }, // the whole list of roles and styles is replaced at once
 ];
+const DEFAULT_MAX_BODY = 16 * 1024;
 
 export function legendaryTarget(base: string | undefined, segments: readonly string[], search: string): URL | null {
   const path = segments.join("/");
@@ -62,7 +66,7 @@ export async function proxyLegendaryAI(
   let body: string | undefined;
   if (request.method === "PUT") {
     body = await request.text();
-    if (body.length > 16 * 1024) return json(413, { detail: "Body too large." });
+    if (body.length > (route.maxBody ?? DEFAULT_MAX_BODY)) return json(413, { detail: "Body too large." });
     headers.set("Content-Type", "application/json");
   }
   try {

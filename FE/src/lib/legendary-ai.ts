@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { LAIKeyState, LAIKeyStatus, LAISettings, LAISettingsResponse, LAISpend, LAISpendRow } from "@/types/legendary-ai";
+import type { LAIDocuments, LAIKeyState, LAIKeyStatus, LAIPreset, LAISearch, LAISettings, LAISettingsResponse, LAISpend, LAISpendRow } from "@/types/legendary-ai";
 
 const json = (method: string, data: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
@@ -9,6 +9,13 @@ export const fetchLAIKeyStatus = () => request<LAIKeyStatus>("/legendary-ai/open
 export const saveLAIKey = (key: string) => request<{ openrouter: LAIKeyState }>("/legendary-ai/openrouter/key", json("PUT", { key }));
 export const deleteLAIKey = () => request<{ openrouter: LAIKeyState }>("/legendary-ai/openrouter/key", { method: "DELETE" });
 export const fetchLAISpend = (days: number) => request<LAISpend>(`/legendary-ai/spend?days=${days}`);
+
+export const fetchLAISearch = () => request<{ search: LAISearch; defaults: LAISearch }>("/legendary-ai/search");
+export const saveLAISearch = (v: LAISearch) => request<{ search: LAISearch }>("/legendary-ai/search", json("PUT", v));
+export const fetchLAIDocuments = () => request<{ documents: LAIDocuments; defaults: LAIDocuments }>("/legendary-ai/documents");
+export const saveLAIDocuments = (v: LAIDocuments) => request<{ documents: LAIDocuments }>("/legendary-ai/documents", json("PUT", v));
+export const fetchLAIPresets = () => request<{ presets: LAIPreset[]; defaults: LAIPreset[] }>("/legendary-ai/presets");
+export const saveLAIPresets = (presets: LAIPreset[]) => request<{ presets: LAIPreset[] }>("/legendary-ai/presets", json("PUT", { presets }));
 
 /** Balances and charges are stored in millicredits (1 credit = 1000). */
 export const credits = (milli: number) => (milli / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
@@ -50,3 +57,16 @@ export function byDay(rows: LAISpendRow[] | null) {
   }
   return [...map.values()].sort((a, b) => b.day.localeCompare(a.day));
 }
+
+/** Moves an item inside the list of one kind, keeping the other kind where it was. */
+export function movePreset(list: LAIPreset[], index: number, delta: -1 | 1): LAIPreset[] {
+  const kind = list[index]?.kind;
+  if (!kind) return list;
+  let j = index + delta;
+  while (j >= 0 && j < list.length && list[j].kind !== kind) j += delta;
+  if (j < 0 || j >= list.length) return list;
+  const next = [...list];
+  [next[index], next[j]] = [next[j], next[index]];
+  return next;
+}
+

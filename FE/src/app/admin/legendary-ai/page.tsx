@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useState } from "react";
 import { byDay, byModel, credits, fetchLAISettings, fetchLAISpend, margin, saveLAISettings, usd } from "@/lib/legendary-ai";
+import BotSettings from "@/components/legendary-ai/BotSettings";
 import type { LAISettings, LAISpend } from "@/types/legendary-ai";
 
 const PERIODS = [1, 7, 30, 90];
@@ -101,6 +102,8 @@ export default function LegendaryAIPage() {
           </div>
         </section>
       )}
+
+      <BotSettings />
 
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="mr-2 text-lg font-semibold">Расход и выручка</h2>
