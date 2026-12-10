@@ -104,3 +104,42 @@ test("the media model list is reachable as a nested path and only for GET", asyn
   assert.equal((await proxy.proxyLegendaryAI(req("GET", "media/models"), ["media", "models"], base, ok)).status, 200);
   assert.equal((await proxy.proxyLegendaryAI(req("PUT", "media/models", { body: "{}" }), ["media", "models"], base, ok)).status, 405);
 });
+
+test("moveId reorders a list of model ids and ignores moves off the ends", () => {
+  assert.deepEqual(lai.moveId(["a", "b", "c"], 1, -1), ["b", "a", "c"]);
+  assert.deepEqual(lai.moveId(["a", "b", "c"], 1, 1), ["a", "c", "b"]);
+  assert.deepEqual(lai.moveId(["a", "b"], 0, -1), ["a", "b"]);
+  assert.deepEqual(lai.moveId(["a", "b"], 1, 1), ["a", "b"]);
+  assert.deepEqual(lai.moveId([], 0, 1), []);
+});
+
+test("video and audio rows say what the model is for", () => {
+  const v = lai.videoItem({ id: "google/veo-3.1", name: "Veo 3.1", durations: [4, 6, 8], aspect_ratios: ["16:9", "9:16"], first_frame: true, per_second_usd: 0.4, audio: true });
+  assert.deepEqual(v.badges, ["🎬 видео", "🖼 фото → видео", "🔊 со звуком"]);
+  assert.equal(v.detail, "$0.40/с · 4, 6, 8 с · 16:9, 9:16");
+  const plain = lai.videoItem({ id: "x/plain", name: "", durations: [], aspect_ratios: [], first_frame: false, per_second_usd: 0, audio: false });
+  assert.deepEqual(plain.badges, ["🎬 видео"]);
+  assert.equal(plain.name, "x/plain");
+  const music = lai.audioItem({ id: "google/lyria-3-pro-preview", name: "Lyria 3 Pro", description: "Songs", kind: "music", prices: { request: 0.08 } });
+  assert.deepEqual(music.badges, ["🎵 музыка"]);
+  assert.equal(music.detail, "$0.08 за запрос · Songs");
+  const speech = lai.audioItem({ id: "openai/gpt-audio", name: "GPT Audio", description: "", kind: "audio", prices: { prompt: 0.0000025, completion: 0.00001 } });
+  assert.deepEqual(speech.badges, ["🔊 речь и звук"]);
+  assert.equal(speech.detail, "вход $2.50/1M · выход $10.00/1M");
+});
+
+test("filterItems matches name, id, badge and detail and leaves out what is already chosen", () => {
+  const items = [
+    { id: "google/veo-3.1", name: "Veo 3.1", badges: ["🎬 видео"], detail: "$0.40/с" },
+    { id: "bytedance/seedance", name: "Seedance", badges: ["🎬 видео", "🖼 фото → видео"], detail: "" },
+    { id: "google/lyria", name: "Lyria", badges: ["🎵 музыка"], detail: "songs" },
+  ];
+  const ids = (q, chosen = []) => lai.filterItems(items, q, chosen).map((x) => x.id);
+  assert.deepEqual(ids(""), ["google/veo-3.1", "bytedance/seedance", "google/lyria"]);
+  assert.deepEqual(ids("GOOGLE"), ["google/veo-3.1", "google/lyria"]);
+  assert.deepEqual(ids("музыка"), ["google/lyria"]);
+  assert.deepEqual(ids("фото"), ["bytedance/seedance"]);
+  assert.deepEqual(ids("", ["google/veo-3.1"]), ["bytedance/seedance", "google/lyria"]);
+  assert.deepEqual(ids("nothing"), []);
+  assert.equal(lai.filterItems(Array.from({ length: 100 }, (_, i) => ({ id: `a/${i}`, name: "n", badges: [], detail: "" })), "", [], 40).length, 40);
+});

@@ -87,3 +87,9 @@ export interface LAIMedia {
 export interface LAIVideoModel {
   id: string; name: string; durations: number[]; aspect_ratios: string[]; first_frame: boolean; per_second_usd: number; audio: boolean;
 }
+
+export interface LAIAudioModel {
+  id: string; name: string; description: string;
+  kind: "music" | "audio"; // music = makes songs and tracks; audio = speech or sound
+  prices: Record<string, number>; // USD by unit: prompt / completion per token, request per call, ...
+}
