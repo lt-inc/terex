@@ -119,10 +119,7 @@ const ADMIN_GROUPS = [
     links: [
       // exact: the other pages live under this path and must not light it up
       { href: "/admin/legendary-ai", label: "Настройки и расход", exact: true },
-      { href: "/admin/legendary-ai/bot", label: "Бот: поиск и документы" },
       { href: "/admin/legendary-ai/presets", label: "Роли и стили" },
-      { href: "/admin/legendary-ai/media", label: "Видео и музыка" },
-      { href: "/admin/legendary-ai/api", label: "API" },
     ],
   },
 ];

@@ -44,17 +44,7 @@ export interface LAISpend {
   settings: LAISettings;
 }
 
-export interface LAISearch {
-  daily_per_user: number; // searches per user per day; 0 turns the tool off
-  results: number; // pages one search brings back
-  model: string; // the cheap model that reads the pages
-}
 
-export interface LAIDocuments {
-  max_mb: number;
-  context_chars: number; // characters of documents sent with one question
-  keep: number; // documents held by a dialogue at once
-}
 
 export type LAIPresetKind = "role" | "style";
 
@@ -65,31 +55,4 @@ export interface LAIPreset {
   title: string;
   prompt: string;
   enabled: boolean;
-}
-
-export interface LAIApiLimits {
-  free_daily_tokens: number; // tokens per user per Moscow day in the API's FREE mode (0 = the mode is closed)
-}
-
-export interface LAIMedia {
-  video_models: string[]; // the first is the default
-  music_models: string[];
-  lyrics_model: string; // the chat model that writes the lyrics of a gift song
-  markup_pct: number;
-  default_duration: number;
-  max_duration: number;
-  default_aspect: string;
-  audio: boolean;
-  music_usd: number; // the price assumed for a track when credits are held
-  max_active_per_user: number;
-}
-
-export interface LAIVideoModel {
-  id: string; name: string; durations: number[]; aspect_ratios: string[]; first_frame: boolean; per_second_usd: number; audio: boolean;
-}
-
-export interface LAIAudioModel {
-  id: string; name: string; description: string;
-  kind: "music" | "audio"; // music = makes songs and tracks; audio = speech or sound
-  prices: Record<string, number>; // USD by unit: prompt / completion per token, request per call, ...
 }
