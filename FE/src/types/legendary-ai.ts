@@ -70,3 +70,20 @@ export interface LAIPreset {
 export interface LAIApiLimits {
   free_daily_tokens: number; // tokens per user per Moscow day in the API's FREE mode (0 = the mode is closed)
 }
+
+export interface LAIMedia {
+  video_models: string[]; // the first is the default
+  music_models: string[];
+  lyrics_model: string; // the chat model that writes the lyrics of a gift song
+  markup_pct: number;
+  default_duration: number;
+  max_duration: number;
+  default_aspect: string;
+  audio: boolean;
+  music_usd: number; // the price assumed for a track when credits are held
+  max_active_per_user: number;
+}
+
+export interface LAIVideoModel {
+  id: string; name: string; durations: number[]; aspect_ratios: string[]; first_frame: boolean; per_second_usd: number; audio: boolean;
+}

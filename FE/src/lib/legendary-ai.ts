@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { LAIApiLimits, LAIDocuments, LAIKeyState, LAIKeyStatus, LAIPreset, LAISearch, LAISettings, LAISettingsResponse, LAISpend, LAISpendRow } from "@/types/legendary-ai";
+import type { LAIApiLimits, LAIMedia, LAIVideoModel, LAIDocuments, LAIKeyState, LAIKeyStatus, LAIPreset, LAISearch, LAISettings, LAISettingsResponse, LAISpend, LAISpendRow } from "@/types/legendary-ai";
 
 const json = (method: string, data: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
@@ -16,6 +16,9 @@ export const fetchLAIDocuments = () => request<{ documents: LAIDocuments; defaul
 export const saveLAIDocuments = (v: LAIDocuments) => request<{ documents: LAIDocuments }>("/legendary-ai/documents", json("PUT", v));
 export const fetchLAIApiLimits = () => request<{ api_limits: LAIApiLimits; defaults: LAIApiLimits }>("/legendary-ai/api-limits");
 export const saveLAIApiLimits = (v: LAIApiLimits) => request<{ api_limits: LAIApiLimits }>("/legendary-ai/api-limits", json("PUT", v));
+export const fetchLAIMedia = () => request<{ media: LAIMedia; defaults: LAIMedia }>("/legendary-ai/media");
+export const saveLAIMedia = (v: LAIMedia) => request<{ media: LAIMedia }>("/legendary-ai/media", json("PUT", v));
+export const fetchLAIMediaModels = () => request<{ video: LAIVideoModel[]; music_hints: string[] }>("/legendary-ai/media/models");
 export const fetchLAIPresets = () => request<{ presets: LAIPreset[]; defaults: LAIPreset[] }>("/legendary-ai/presets");
 export const saveLAIPresets = (presets: LAIPreset[]) => request<{ presets: LAIPreset[] }>("/legendary-ai/presets", json("PUT", { presets }));
 

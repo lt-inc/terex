@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   fetchLAIApiLimits, saveLAIApiLimits, fetchLAIDocuments, fetchLAIPresets, fetchLAISearch, movePreset, saveLAIDocuments, saveLAIPresets, saveLAISearch,
 } from "@/lib/legendary-ai";
+import MediaSettings from "./MediaSettings";
 import type { LAIApiLimits, LAIDocuments, LAIPreset, LAIPresetKind, LAISearch } from "@/types/legendary-ai";
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -91,6 +92,8 @@ export default function BotSettings() {
             {busy === "docs" ? "Сохраняю…" : "Сохранить документы"}</button></div>
         </div>
       )}
+
+      <MediaSettings />
 
       {apiLim && (
         <div className="flex flex-col gap-3">
