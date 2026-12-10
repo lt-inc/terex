@@ -159,6 +159,38 @@ func TestTwitchCompilationPinsSourcesReordersImmutablyAndRejectsDependency(t *te
 		t.Fatal(auto, err)
 	}
 }
+func TestSaveTwitchFlowChecksOnlyItsCurrentCalendar(t *testing.T) {
+	s, account, _ := twitchFixture(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	f := flowFixture(t, s, account, false, now)
+	for _, slug := range []string{"quota-first", "quota-second"} {
+		im := readyImport(t, s, slug, now)
+		if err := s.ApproveRevision(ctx, im.ClipID, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE publications SET publish_at=$1`, now.AddDate(0, 0, 1)); err != nil {
+		t.Fatal(err)
+	}
+	f.DailyShorts = 1
+	if _, err := s.SaveTwitchFlow(ctx, f, false, now); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("expected a conflict for two upcoming Shorts on the same destination, got %v", err)
+	}
+
+	if _, err := s.pool.Exec(ctx, `UPDATE twitch_channel_limits SET daily_shorts=1 WHERE youtube_channel_id=$1`, f.YouTubeChannelID); err != nil {
+		t.Fatal(err)
+	}
+	flowFixture(t, s, flowAccount(t, s, "UC-unrelated"), false, now)
+
+	if _, err := s.pool.Exec(ctx, `UPDATE publications SET publish_at=$1`, now.AddDate(0, 0, -2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveTwitchFlow(ctx, f, false, now); err != nil {
+		t.Fatalf("past calendar entries blocked a flow save: %v", err)
+	}
+}
+
 func TestTwitchCapsSerializeConcurrentApprovalAndCalendarMoves(t *testing.T) {
 	s, _, settings := twitchFixture(t)
 	ctx := context.Background()
