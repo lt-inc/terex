@@ -48,7 +48,7 @@ test("session cookie: round trip, tamper, expiry and allow-list revocation", asy
   assert.equal(await session.sessionFromCookie(`${body}.${signature.slice(0, -2)}AA`, config), null);
   const forged = Buffer.from(JSON.stringify({ email: "op@example.test", exp: 9999999999 })).toString("base64url");
   assert.equal(await session.sessionFromCookie(`${forged}.${signature}`, config), null);
-  assert.equal(await session.sessionFromCookie(cookie, config, Date.now() + 13 * 3600 * 1000), null);
+  assert.equal(await session.sessionFromCookie(cookie, config, Date.now() + 8 * 24 * 3600 * 1000), null); // a week, then it is gone
   assert.equal(await session.sessionFromCookie(cookie, { ...config, allowedEmails: ["someone@else.test"] }), null);
   assert.equal(await session.sessionFromCookie(cookie, { ...config, sessionSecret: "z".repeat(40) }), null);
   assert.equal(await session.sessionFromCookie(undefined, config), null);
@@ -174,4 +174,29 @@ test("full flow with a domain rule lets a new colleague in and still refuses out
     f.finishLogin(domainConfig, cookie, "code", new URL(location).searchParams.get("state"), idp.fetcher)); };
   assert.equal((await flow("new.person@example.test")).email, "new.person@example.test");
   await assert.rejects(flow("person@gmail.com"), (error) => error.kind === "denied");
+});
+
+test("a session in use is renewed once less than half of it is left; an idle week signs you out", async () => {
+  const t0 = Date.parse("2026-12-10T10:00:00Z");
+  const cookie = await session.createSession(config, "op@example.test", t0);
+  const day = 24 * 3600 * 1000;
+  // Fresh: nothing to renew.
+  assert.equal(await session.refreshedSession(cookie, config, t0 + 1 * day), null);
+  assert.equal(await session.refreshedSession(cookie, config, t0 + 3 * day), null);
+  // Past the half: a new cookie for the full week, which is valid long after the old one would have ended.
+  const renewed = await session.refreshedSession(cookie, config, t0 + 4 * day);
+  assert.ok(renewed && renewed !== cookie);
+  assert.deepEqual(await session.sessionFromCookie(renewed, config, t0 + 10 * day), { email: "op@example.test" });
+  assert.equal(await session.sessionFromCookie(cookie, config, t0 + 8 * day), null);
+  // Not valid, not renewed: expired, wrong secret, removed from the allow-list, nothing, no configuration.
+  assert.equal(await session.refreshedSession(cookie, config, t0 + 8 * day), null);
+  assert.equal(await session.refreshedSession(cookie, { ...config, sessionSecret: "z".repeat(40) }, t0 + 4 * day), null);
+  assert.equal(await session.refreshedSession(cookie, { ...config, allowedEmails: ["someone@else.test"] }, t0 + 4 * day), null);
+  assert.equal(await session.refreshedSession(undefined, config, t0 + 4 * day), null);
+  assert.equal(await session.refreshedSession(cookie, null, t0 + 4 * day), null);
+  // The cookie that the callback and the renewal set has the same attributes: a week, httpOnly, same-site.
+  const opts = session.sessionCookieOptions(config);
+  assert.equal(opts.maxAge, 7 * 24 * 3600);
+  assert.equal(opts.httpOnly, true);
+  assert.equal(opts.sameSite, "lax");
 });

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { finishLogin, LtidError } from "@/lib/ltid";
-import { createSession, OAUTH_COOKIE, runtimeLtidConfig, SESSION_COOKIE, SESSION_TTL_SECONDS } from "@/lib/ltid-session";
+import { createSession, OAUTH_COOKIE, runtimeLtidConfig, SESSION_COOKIE, sessionCookieOptions } from "@/lib/ltid-session";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,13 +28,7 @@ export async function GET(request: NextRequest) {
       params.get("state"),
     );
     const response = NextResponse.redirect(new URL(returnTo, config.appURL));
-    response.cookies.set(SESSION_COOKIE, await createSession(config, email), {
-      httpOnly: true,
-      secure: config.appURL.startsWith("https://"),
-      sameSite: "lax",
-      path: "/",
-      maxAge: SESSION_TTL_SECONDS,
-    });
+    response.cookies.set(SESSION_COOKIE, await createSession(config, email), sessionCookieOptions(config));
     response.cookies.delete({ name: OAUTH_COOKIE, path: "/auth/ltid" });
     response.headers.set("Cache-Control", "no-store");
     return response;
