@@ -79,7 +79,7 @@ test("margin and aggregation", () => {
 });
 
 test("bot settings routes are allow-listed; presets may carry a bigger body than the rest", async () => {
-  for (const p of ["search", "documents", "presets"]) {
+  for (const p of ["search", "documents", "presets", "api-limits", "media"]) {
     assert.equal(proxy.legendaryTarget(base.url, [p], "").href, `http://legendary-ai-be.admin.svc:8080/internal/admin/${p}`);
   }
   const seen = [];
@@ -96,4 +96,11 @@ test("movePreset swaps within a kind and never crosses into the other one", () =
   assert.deepEqual(lai.movePreset(list, 2, -1).map((x) => x.slug), ["b", "s", "a", "t"]);
   assert.deepEqual(lai.movePreset(list, 0, -1).map((x) => x.slug), ["a", "s", "b", "t"]);
   assert.deepEqual(lai.movePreset(list, 3, 1).map((x) => x.slug), ["a", "s", "b", "t"]);
+});
+
+test("the media model list is reachable as a nested path and only for GET", async () => {
+  assert.equal(proxy.legendaryTarget(base.url, ["media", "models"], "").href, "http://legendary-ai-be.admin.svc:8080/internal/admin/media/models");
+  const ok = async () => new Response("{}", { status: 200 });
+  assert.equal((await proxy.proxyLegendaryAI(req("GET", "media/models"), ["media", "models"], base, ok)).status, 200);
+  assert.equal((await proxy.proxyLegendaryAI(req("PUT", "media/models", { body: "{}" }), ["media", "models"], base, ok)).status, 405);
 });

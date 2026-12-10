@@ -18,6 +18,9 @@ const ROUTES: { path: string; methods: string[]; maxBody?: number }[] = [
   { path: "spend", methods: ["GET"] },
   { path: "search", methods: ["GET", "PUT"] },
   { path: "documents", methods: ["GET", "PUT"] },
+  { path: "api-limits", methods: ["GET", "PUT"] },
+  { path: "media", methods: ["GET", "PUT"] },
+  { path: "media/models", methods: ["GET"] },
   { path: "presets", methods: ["GET", "PUT"], maxBody: 512 * 1024 }, // the whole list of roles and styles is replaced at once
 ];
 const DEFAULT_MAX_BODY = 16 * 1024;
