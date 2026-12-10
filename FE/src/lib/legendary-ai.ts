@@ -1,5 +1,5 @@
 import { request } from "./api";
-import type { LAIApiLimits, LAIMedia, LAIVideoModel, LAIDocuments, LAIKeyState, LAIKeyStatus, LAIPreset, LAISearch, LAISettings, LAISettingsResponse, LAISpend, LAISpendRow } from "@/types/legendary-ai";
+import type { LAIApiLimits, LAIAudioModel, LAIMedia, LAIVideoModel, LAIDocuments, LAIKeyState, LAIKeyStatus, LAIPreset, LAISearch, LAISettings, LAISettingsResponse, LAISpend, LAISpendRow } from "@/types/legendary-ai";
 
 const json = (method: string, data: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
@@ -18,7 +18,7 @@ export const fetchLAIApiLimits = () => request<{ api_limits: LAIApiLimits; defau
 export const saveLAIApiLimits = (v: LAIApiLimits) => request<{ api_limits: LAIApiLimits }>("/legendary-ai/api-limits", json("PUT", v));
 export const fetchLAIMedia = () => request<{ media: LAIMedia; defaults: LAIMedia }>("/legendary-ai/media");
 export const saveLAIMedia = (v: LAIMedia) => request<{ media: LAIMedia }>("/legendary-ai/media", json("PUT", v));
-export const fetchLAIMediaModels = () => request<{ video: LAIVideoModel[]; music_hints: string[] }>("/legendary-ai/media/models");
+export const fetchLAIMediaModels = () => request<{ video: LAIVideoModel[]; audio: LAIAudioModel[] }>("/legendary-ai/media/models");
 export const fetchLAIPresets = () => request<{ presets: LAIPreset[]; defaults: LAIPreset[] }>("/legendary-ai/presets");
 export const saveLAIPresets = (presets: LAIPreset[]) => request<{ presets: LAIPreset[] }>("/legendary-ai/presets", json("PUT", { presets }));
 
@@ -75,3 +75,55 @@ export function movePreset(list: LAIPreset[], index: number, delta: -1 | 1): LAI
   return next;
 }
 
+
+/** Moves an id inside a list, like a reorder button; out-of-range moves leave the list as it was. */
+export function moveId(list: string[], index: number, delta: -1 | 1): string[] {
+  const j = index + delta;
+  if (index < 0 || index >= list.length || j < 0 || j >= list.length) return list;
+  const next = [...list];
+  [next[index], next[j]] = [next[j], next[index]];
+  return next;
+}
+
+export interface PickerItem {
+  id: string;
+  name: string;
+  badges: string[]; // what the model is for: "🎬 видео", "🎵 музыка", ...
+  detail: string; // one line under the name: limits, price, description
+}
+
+const dollars = (v: number) => (v < 0.01 ? v.toPrecision(2) : v.toFixed(2));
+
+/** A video model as a picker row: what it does, what it accepts and what a second costs. */
+export function videoItem(m: LAIVideoModel): PickerItem {
+  const badges = ["🎬 видео"];
+  if (m.first_frame) badges.push("🖼 фото → видео");
+  if (m.audio) badges.push("🔊 со звуком");
+  const parts = [];
+  if (m.per_second_usd > 0) parts.push(`$${dollars(m.per_second_usd)}/с`);
+  if (m.durations?.length) parts.push(`${m.durations.join(", ")} с`);
+  if (m.aspect_ratios?.length) parts.push(m.aspect_ratios.join(", "));
+  return { id: m.id, name: m.name || m.id, badges, detail: parts.join(" · ") };
+}
+
+/** An audio model as a picker row: music or speech/sound, with its price and what OpenRouter says about it. */
+export function audioItem(m: LAIAudioModel): PickerItem {
+  const price = [];
+  if (m.prices?.request) price.push(`$${dollars(m.prices.request)} за запрос`);
+  if (m.prices?.prompt) price.push(`вход $${dollars(m.prices.prompt * 1e6)}/1M`);
+  if (m.prices?.completion) price.push(`выход $${dollars(m.prices.completion * 1e6)}/1M`);
+  return {
+    id: m.id, name: m.name || m.id,
+    badges: [m.kind === "music" ? "🎵 музыка" : "🔊 речь и звук"],
+    detail: [...price, m.description].filter(Boolean).join(" · "),
+  };
+}
+
+/** Rows that match what was typed (name, id, badge or detail), the ones already chosen left out. */
+export function filterItems(items: PickerItem[], query: string, chosen: string[], limit = 40): PickerItem[] {
+  const q = query.trim().toLowerCase();
+  return items
+    .filter((it) => !chosen.includes(it.id))
+    .filter((it) => !q || `${it.name} ${it.id} ${it.badges.join(" ")} ${it.detail}`.toLowerCase().includes(q))
+    .slice(0, limit);
+}
