@@ -371,7 +371,14 @@ func (s *Store) SaveTwitchFlow(ctx context.Context, f twitch.Flow, create bool, 
 		}
 	}
 	if !stopping {
-		if err = enforceTwitchCaps(ctx, tx); err != nil {
+		destinations := make([]string, 0, len(f.Destinations)+1)
+		if f.YouTubeChannelID != "" {
+			destinations = append(destinations, f.YouTubeChannelID)
+		}
+		for _, destination := range f.Destinations {
+			destinations = append(destinations, destination.CapacityKey())
+		}
+		if err = enforceTwitchDestinationCaps(ctx, tx, destinations); err != nil {
 			return f, err
 		}
 	}

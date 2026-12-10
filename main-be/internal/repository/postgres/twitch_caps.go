@@ -11,19 +11,30 @@ import (
 // Every scheduling mutation acquires lockTwitch before row locks. Counting and
 // changing plans therefore share one transaction, including concurrent approvals.
 func enforceTwitchCaps(ctx context.Context, tx pgx.Tx) error {
+	return enforceTwitchDestinationCaps(ctx, tx, nil)
+}
+
+// A nil scope checks every destination. Flow saves check only the destinations
+// whose limits they write. Overdue work is counted by the runtime cap when sent.
+func enforceTwitchDestinationCaps(ctx context.Context, tx pgx.Tx, destinations []string) error {
 	settings, err := readTwitchSettings(ctx, tx)
 	if err != nil {
 		return err
 	}
 	var format, day string
 	var count int
-	err = tx.QueryRow(ctx, `SELECT j.output_format,(p.publish_at AT TIME ZONE COALESCE(l.timezone,$1))::date::text,count(*)
+	err = tx.QueryRow(ctx, `SELECT j.output_format,(p.publish_at AT TIME ZONE cap.timezone)::date::text,count(*)
  FROM publications p JOIN clips c ON c.clip_id=p.clip_id JOIN jobs j ON j.job_id=c.job_id JOIN accounts a ON a.id=p.account_id
- LEFT JOIN twitch_outputs o ON o.clip_id=p.clip_id LEFT JOIN twitch_channel_limits l ON l.youtube_channel_id=COALESCE(NULLIF(p.destination_key,''),NULLIF(o.youtube_channel_id,''),a.remote_account_id)
+ LEFT JOIN twitch_outputs o ON o.clip_id=p.clip_id
+ CROSS JOIN LATERAL (VALUES (COALESCE(NULLIF(p.destination_key,''),NULLIF(o.youtube_channel_id,''),NULLIF(a.remote_account_id,''),'account:'||p.account_id::text))) AS target(key)
+ LEFT JOIN twitch_channel_limits l ON l.youtube_channel_id=target.key
+ CROSS JOIN LATERAL (VALUES (COALESCE(l.timezone,$1))) AS cap(timezone)
  WHERE j.source_kind IN('twitch','twitch_compilation') AND p.status NOT IN('cancelled','on_hold','failed','blocked')
- GROUP BY COALESCE(NULLIF(p.destination_key,''),NULLIF(o.youtube_channel_id,''),NULLIF(a.remote_account_id,''),'account:'||p.account_id::text),j.output_format,(p.publish_at AT TIME ZONE COALESCE(l.timezone,$1))::date,l.daily_compilations,l.daily_shorts
+ AND ($4::text[] IS NULL OR target.key=ANY($4))
+ AND (p.publish_at AT TIME ZONE cap.timezone)::date >= (now() AT TIME ZONE cap.timezone)::date
+ GROUP BY target.key,j.output_format,(p.publish_at AT TIME ZONE cap.timezone)::date,l.daily_compilations,l.daily_shorts
  HAVING count(*)>CASE WHEN j.output_format='compilation' THEN COALESCE(l.daily_compilations,$2::int) ELSE COALESCE(l.daily_shorts,$3::int) END
- LIMIT 1`, settings.Timezone, settings.DailyCompilations, settings.DailyShorts).Scan(&format, &day, &count)
+ LIMIT 1`, settings.Timezone, settings.DailyCompilations, settings.DailyShorts, destinations).Scan(&format, &day, &count)
 	if err == pgx.ErrNoRows {
 		return nil
 	}
