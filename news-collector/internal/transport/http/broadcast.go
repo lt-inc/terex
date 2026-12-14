@@ -13,6 +13,9 @@ import (
 
 func registerBroadcast(api *http.ServeMux, a *API) {
 	api.HandleFunc("GET /api/broadcast/userbot", a.userbotStatus)
+	api.HandleFunc("PUT /api/broadcast/userbot/participation", a.userbotParticipation)
+	api.HandleFunc("PUT /api/broadcast/userbot/proxy", a.userbotProxy)
+	api.HandleFunc("GET /api/broadcast/userbot/overview", a.userbotOverview)
 	api.HandleFunc("POST /api/broadcast/userbot/slots", a.addUserbotSlot)
 	api.HandleFunc("POST /api/broadcast/userbot/login", a.userbotLogin)
 	api.HandleFunc("POST /api/broadcast/userbot/code", a.userbotCode)
@@ -35,6 +38,7 @@ func registerBroadcast(api *http.ServeMux, a *API) {
 
 	api.HandleFunc("GET /api/broadcast/campaigns/{id}", a.broadcastCampaign)
 	api.HandleFunc("PUT /api/broadcast/campaigns/{id}", a.broadcastCampaign)
+	api.HandleFunc("POST /api/broadcast/runs/pause-all", a.pauseAllRuns)
 	api.HandleFunc("GET /api/broadcast/runs", a.listBroadcastRuns)
 	api.HandleFunc("POST /api/broadcast/runs", a.createBroadcastRun)
 	api.HandleFunc("GET /api/broadcast/runs/{id}", a.getBroadcastRun)
@@ -53,6 +57,8 @@ func userbotSlot(r *http.Request) int {
 
 func (a *API) addUserbotSlot(w http.ResponseWriter, r *http.Request) {
 	var in struct {
+		Paused         bool   `json:"paused"`
+		Proxy          string `json:"proxy"`
 		Session        []byte `json:"session"`
 		Phone          string `json:"phone"`
 		ExpectedUserID int64  `json:"expected_user_id"`
@@ -65,12 +71,51 @@ func (a *API) addUserbotSlot(w http.ResponseWriter, r *http.Request) {
 		a.badBody(w, errors.New("выберите непустой файл .session"))
 		return
 	}
-	slot, err := a.Svc.AddUserbot(r.Context(), in.Session, in.Phone, in.ExpectedUserID)
+	slot, err := a.Svc.AddUserbot(r.Context(), in.Session, in.Phone, in.ExpectedUserID, in.Proxy, in.Paused)
 	if err != nil {
 		a.fail(w, r, err)
 		return
 	}
 	write(w, 201, map[string]int{"slot": slot})
+}
+
+func (a *API) userbotParticipation(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Paused *bool `json:"paused"`
+	}
+	if err := decode(r, &in); err != nil || in.Paused == nil || r.URL.Query().Get("slot") == "" {
+		a.badBody(w, errors.New("укажите аккаунт и состояние паузы"))
+		return
+	}
+	if err := a.Svc.SetUserbotPaused(r.Context(), userbotSlot(r), *in.Paused); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.userbotStatus(w, r)
+}
+
+func (a *API) userbotProxy(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Proxy *string `json:"proxy"`
+	}
+	if err := decode(r, &in); err != nil || in.Proxy == nil || r.URL.Query().Get("slot") == "" {
+		a.badBody(w, errors.New("укажите аккаунт и настройку SOCKS5"))
+		return
+	}
+	if err := a.Svc.SetUserbotProxy(r.Context(), userbotSlot(r), *in.Proxy); err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	a.userbotStatus(w, r)
+}
+
+func (a *API) userbotOverview(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Svc.UserbotOverview(r.Context())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, out)
 }
 
 func (a *API) userbotStatus(w http.ResponseWriter, r *http.Request) {
@@ -353,6 +398,15 @@ func (a *API) reviewChatFindings(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---- runs ----
+
+func (a *API) pauseAllRuns(w http.ResponseWriter, r *http.Request) {
+	n, err := a.Svc.PauseAllBroadcastRuns(r.Context())
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, map[string]int64{"updated": n})
+}
 
 func (a *API) listBroadcastRuns(w http.ResponseWriter, r *http.Request) {
 	out, err := a.Svc.ListBroadcastRuns(r.Context())

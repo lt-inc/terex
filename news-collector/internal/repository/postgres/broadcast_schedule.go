@@ -52,9 +52,9 @@ func (s *Store) QueueRepeatedBroadcast(ctx context.Context, now time.Time) error
        JOIN news_collector.broadcast_runs other_run ON other_run.id=other.run_id
        WHERE other.chat_id=c.id AND (
          (other.status='sent' AND other.sent_at>$1::timestamptz-make_interval(hours=>c.cooldown_hours))
-         OR other.status IN ('queued','sending')
+         OR other.status IN ('queued','sending','awaiting_join')
          OR ((other.run_id=r.id OR other_run.repeat_parent_id=r.id) AND
-             (other.uncertain OR (other.status='failed' AND other.first_message_id IS NOT NULL)))
+             (other.membership_denied OR other.uncertain OR (other.status='failed' AND other.first_message_id IS NOT NULL)))
        )
      )
    ORDER BY x.chat_id,x.original DESC,x.ad_post_id
@@ -86,4 +86,25 @@ func (s *Store) SetBroadcastAutoAdd(ctx context.Context, id int64, enabled bool)
 		return domain.ErrConflict
 	}
 	return err
+}
+
+// Serialize with schedule expansion so an in-flight repeat cannot add a child
+// between stopping the parents and pausing their children.
+func (s *Store) PauseAllBroadcastRuns(ctx context.Context) (int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `LOCK TABLE news_collector.broadcast_runs IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return 0, err
+	}
+	tag, err := tx.Exec(ctx, `UPDATE news_collector.broadcast_runs
+ SET status=CASE WHEN status='running' THEN 'paused' ELSE status END,
+ repeat_at=NULL,repeat_hours=0,include_new_chats=false
+ WHERE campaign_channel_id IS NULL AND (status='running' OR repeat_hours>0 OR repeat_at IS NOT NULL OR include_new_chats)`)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), tx.Commit(ctx)
 }

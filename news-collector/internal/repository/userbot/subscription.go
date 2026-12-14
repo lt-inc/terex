@@ -16,9 +16,21 @@ import (
 
 var ErrSubscriptionReview = errors.New("subscription requirement needs manual review")
 
+// A restriction on one membership says nothing about other chats or the account as a whole.
+func IsMembershipDenied(err error) bool {
+	if err == nil {
+		return false
+	}
+	if tgerr.Is(err, "USER_BANNED_IN_CHANNEL") {
+		return true
+	}
+	reason := strings.TrimSuffix(strings.TrimSpace(err.Error()), ".")
+	return reason == "USER_BANNED_IN_CHANNEL" || reason == "Telegram запретил отправку сообщения в этот чат"
+}
+
 func IsDefiniteWriteRejection(err error) bool {
-	return tgerr.Is(err, "CHAT_WRITE_FORBIDDEN", "CHAT_SEND_PLAIN_FORBIDDEN", "CHAT_SEND_MEDIA_FORBIDDEN",
-		"CHAT_SEND_PHOTOS_FORBIDDEN", "USER_BANNED_IN_CHANNEL")
+	return IsMembershipDenied(err) || tgerr.Is(err, "CHAT_WRITE_FORBIDDEN", "CHAT_SEND_PLAIN_FORBIDDEN", "CHAT_SEND_MEDIA_FORBIDDEN",
+		"CHAT_SEND_PHOTOS_FORBIDDEN")
 }
 
 var (

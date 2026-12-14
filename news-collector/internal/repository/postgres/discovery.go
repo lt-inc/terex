@@ -51,6 +51,19 @@ ALTER TABLE news_collector.broadcast_sends
  ADD COLUMN IF NOT EXISTS subscription_reserved_at timestamptz,
  ADD COLUMN IF NOT EXISTS subscription_retried boolean NOT NULL DEFAULT false,
  ADD COLUMN IF NOT EXISTS uncertain boolean NOT NULL DEFAULT false;
+DO $$ BEGIN
+ IF NOT EXISTS (SELECT FROM information_schema.columns WHERE table_schema='news_collector'
+ AND table_name='broadcast_sends' AND column_name='membership_denied') THEN
+  ALTER TABLE news_collector.broadcast_sends ADD COLUMN membership_denied boolean NOT NULL DEFAULT false;
+  UPDATE news_collector.broadcast_sends SET membership_denied=true
+  WHERE status='failed' AND (strpos(error,'USER_BANNED_IN_CHANNEL')>0 OR
+   rtrim(error,'.')='Telegram запретил отправку сообщения в этот чат');
+  UPDATE news_collector.broadcast_chats SET blacklisted_at=NULL,blacklist_reason=''
+  WHERE blacklisted_at IS NOT NULL AND (strpos(blacklist_reason,'USER_BANNED_IN_CHANNEL')>0 OR
+   rtrim(blacklist_reason,'.')='Telegram запретил отправку сообщения в этот чат');
+ END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS broadcast_denied_pair ON news_collector.broadcast_sends(chat_id,userbot_id) WHERE membership_denied;
 CREATE INDEX IF NOT EXISTS news_broadcast_sends_chat ON news_collector.broadcast_sends(chat_id);
 CREATE TABLE IF NOT EXISTS news_collector.broadcast_chat_channels(
  chat_id bigint NOT NULL REFERENCES news_collector.broadcast_chats(id) ON DELETE CASCADE,
@@ -168,7 +181,7 @@ func (s *Store) ReserveSubscriptionRetry(ctx context.Context, id, moderator int6
 }
 
 func (s *Store) MarkBroadcastUncertain(ctx context.Context, id int64, reason string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET uncertain=true,status='failed',error=$2,processed_at=now() WHERE id=$1`, id, reason)
+	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends SET uncertain=true,status='failed',error=$2,processed_at=now() WHERE id=$1 AND status='sending'`, id, reason)
 	return err
 }
 

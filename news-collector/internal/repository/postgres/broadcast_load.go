@@ -5,6 +5,40 @@ import (
 	"time"
 )
 
+type AccountStats struct {
+	UserID    int64      `json:"-"`
+	Sent      int        `json:"sent"`
+	Deleted   int        `json:"deleted"`
+	Joins     int        `json:"joins"`
+	Failed    int        `json:"failed"`
+	Denied    int        `json:"denied"`
+	Uncertain int        `json:"uncertain"`
+	Pending   int        `json:"pending"`
+	LastSent  *time.Time `json:"last_sent,omitempty"`
+}
+
+func (s *Store) BroadcastStats(ctx context.Context, since time.Time) (map[int64]AccountStats, error) {
+	rows, err := s.pool.Query(ctx, `SELECT userbot_id,count(*) FILTER(WHERE status='sent'),
+ count(*) FILTER(WHERE survived IS FALSE),sum((SELECT count(*) FROM news_collector.ad_joins j WHERE j.send_id=s.id)),
+ count(*) FILTER(WHERE status='failed'),count(*) FILTER(WHERE membership_denied),
+ count(*) FILTER(WHERE uncertain),count(*) FILTER(WHERE status='awaiting_join'),max(sent_at)
+ FROM news_collector.broadcast_sends s WHERE userbot_id IS NOT NULL AND COALESCE(processed_at,sent_at,created_at)>=$1
+ GROUP BY userbot_id`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]AccountStats{}
+	for rows.Next() {
+		var a AccountStats
+		if err := rows.Scan(&a.UserID, &a.Sent, &a.Deleted, &a.Joins, &a.Failed, &a.Denied, &a.Uncertain, &a.Pending, &a.LastSent); err != nil {
+			return nil, err
+		}
+		out[a.UserID] = a
+	}
+	return out, rows.Err()
+}
+
 type BroadcastActivity struct {
 	UserID      int64
 	PauseUntil  *time.Time

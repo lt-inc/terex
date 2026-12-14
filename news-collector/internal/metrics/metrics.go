@@ -9,6 +9,8 @@ import (
 )
 
 var (
+	BroadcastEvents = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "news_broadcast_events_total", Help: "Broadcast transitions by bounded outcome, without account or destination identifiers."}, []string{"outcome"})
 	FeedFetches = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "news_feed_fetches_total", Help: "Feed downloads by source kind and result (ok|error)."}, []string{"kind", "result"})
 	ArticlesIngested = promauto.NewCounterVec(prometheus.CounterOpts{

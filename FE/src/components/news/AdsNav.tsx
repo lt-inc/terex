@@ -8,7 +8,7 @@ const LINKS = [
   ["/admin/news/ads/campaigns", "Кампании", false],
   ["/admin/news/ads/chats", "Чаты", false],
   ["/admin/news/ads/discovery", "Поиск чатов", false],
-  ["/admin/news/ads/userbot", "Юзербот", false],
+  ["/admin/news/ads/userbot", "Аккаунты", false],
   ["/admin/news/ads/templates", "Шаблоны", false],
 ] as const;
 

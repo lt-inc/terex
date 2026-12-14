@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"terex/news-collector/internal/domain"
+	"terex/news-collector/internal/metrics"
 	"terex/news-collector/internal/repository/postgres"
 	"terex/news-collector/internal/repository/telegram"
 	"terex/news-collector/internal/repository/userbot"
@@ -62,7 +63,7 @@ func (s *Service) UserbotStatus(slot int) userbot.Status {
 	status.Slots = len(pool)
 	ready := map[int64]bool{}
 	for _, bot := range pool {
-		if b := bot.Status(); b.State == userbot.StateReady && b.UserID > 0 {
+		if b := bot.Status(); !b.Paused && b.State == userbot.StateReady && b.UserID > 0 {
 			ready[b.UserID] = true
 		}
 	}
@@ -91,18 +92,33 @@ func userbotError(err error) error {
 var phoneRe = regexp.MustCompile(`^\+?[0-9 ()\-]{7,20}$`)
 
 func (s *Service) UserbotStartLogin(ctx context.Context, slot int, phone string) error {
+	entry, err := s.userbots.lockSlot(slot)
+	if err != nil {
+		return err
+	}
+	defer entry.mu.Unlock()
 	b, err := s.botForSlot(slot)
 	if err != nil {
 		return err
 	}
 	phone = strings.TrimSpace(phone)
-	if !phoneRe.MatchString(phone) {
+	if !phoneRe.MatchString(phone) || !importPhone.MatchString(nonDigit.ReplaceAllString(phone, "")) {
 		return fmt.Errorf("%w: enter the phone in the international format, e.g. +79991234567", domain.ErrInvalid)
 	}
-	return userbotError(b.StartLogin(ctx, phone))
+	for i, other := range s.userbots.snapshot() {
+		if st := other.Status(); i != slot-1 && st.State != userbot.StateNeedLogin && nonDigit.ReplaceAllString(st.Phone, "") == nonDigit.ReplaceAllString(phone, "") {
+			return fmt.Errorf("%w: номер уже используется в аккаунте №%d", domain.ErrConflict, i+1)
+		}
+	}
+	return userbotError(b.StartLogin(ctx, "+"+nonDigit.ReplaceAllString(phone, "")))
 }
 
 func (s *Service) UserbotSubmitCode(ctx context.Context, slot int, code string) error {
+	entry, err := s.userbots.lockSlot(slot)
+	if err != nil {
+		return err
+	}
+	defer entry.mu.Unlock()
 	b, err := s.botForSlot(slot)
 	if err != nil {
 		return err
@@ -111,6 +127,11 @@ func (s *Service) UserbotSubmitCode(ctx context.Context, slot int, code string) 
 }
 
 func (s *Service) UserbotSubmitPassword(ctx context.Context, slot int, password string) error {
+	entry, err := s.userbots.lockSlot(slot)
+	if err != nil {
+		return err
+	}
+	defer entry.mu.Unlock()
 	b, err := s.botForSlot(slot)
 	if err != nil {
 		return err
@@ -119,6 +140,11 @@ func (s *Service) UserbotSubmitPassword(ctx context.Context, slot int, password 
 }
 
 func (s *Service) UserbotLogout(ctx context.Context, slot int) error {
+	entry, err := s.userbots.lockSlot(slot)
+	if err != nil {
+		return err
+	}
+	defer entry.mu.Unlock()
 	b, err := s.botForSlot(slot)
 	if err != nil {
 		return err
@@ -488,6 +514,16 @@ func (s *Service) CreateBroadcastRun(ctx context.Context, in RunInput) (domain.B
 	return s.store.BroadcastRun(ctx, id)
 }
 
+func (s *Service) PauseAllBroadcastRuns(ctx context.Context) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	n, err := s.store.PauseAllBroadcastRuns(ctx)
+	if err == nil {
+		s.log.Info("broadcast runs paused and schedules disabled", "affected", n)
+	}
+	return n, err
+}
+
 // ControlBroadcastRun pauses, resumes or cancels a run, or queues its failed sends again.
 func (s *Service) ControlBroadcastRun(ctx context.Context, id int64, action string) (domain.BroadcastRun, error) {
 	r, err := s.store.BroadcastRun(ctx, id)
@@ -601,12 +637,21 @@ func (s *Service) RunBroadcast(ctx context.Context) {
 		for slot, bot := range s.userbots.snapshot() {
 			st := bot.Status()
 			worker := workers[st.UserID]
-			if st.State != userbot.StateReady || st.UserID <= 0 || worker.busy || now.Before(worker.next) {
+			if st.Paused || st.State != userbot.StateReady || st.UserID <= 0 || worker.busy || now.Before(worker.next) {
+				continue
+			}
+			entry, err := s.userbots.lockSlot(slot + 1)
+			if err != nil {
+				continue
+			}
+			if current := bot.Status(); current.Paused || current.UserID != st.UserID || s.userbots.snapshot()[slot] != bot {
+				entry.mu.Unlock()
 				continue
 			}
 			workers[st.UserID] = broadcastWorkerState{busy: true}
 			go func(bot UserBot, userID int64, legacy bool) {
 				next := s.runBroadcastAccount(ctx, bot, userID, legacy)
+				entry.mu.Unlock()
 				select {
 				case results <- broadcastWorkerResult{userID: userID, next: next}:
 				case <-ctx.Done():
@@ -715,13 +760,23 @@ func (s *Service) finishBroadcastRun(ctx context.Context, runID int64) {
 // explicit wait (Telegram's flood control), 0 means the run's usual random pause.
 func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.BroadcastSend, run domain.BroadcastRun) (wait time.Duration, pace bool) {
 	bg := context.WithoutCancel(ctx)
-	log := s.log.With("run", run.ID, "send", send.ID, "chat", send.ChatRef, "userbot_id", send.UserbotID)
+	log := s.log.With("run", run.ID, "send", send.ID, "chat_id", send.ChatID, "userbot_id", send.UserbotID)
+	event := func(outcome string) { metrics.BroadcastEvents.WithLabelValues(outcome).Inc() }
 	end := func(status, msg string) {
+		event(status)
 		if err := s.store.MarkSendEnded(bg, send.ID, status, msg); err != nil {
 			log.Warn("broadcast: result not saved", "err", err)
 		}
 	}
+	denyMembership := func() {
+		event("membership_denied")
+		log.Warn("broadcast: account cannot post in this chat", "code", "USER_BANNED_IN_CHANNEL")
+		if err := s.store.MarkMembershipDenied(bg, send.ID); err != nil {
+			log.Error("broadcast: membership decision not saved", "err", err)
+		}
+	}
 	reject := func(reason string) {
+		event("chat_rejected")
 		if err := s.store.BlacklistRejectedSend(bg, send.ID, reason); err != nil {
 			log.Warn("broadcast: blacklist update failed", "err", err)
 			end(domain.SendFailed, reason)
@@ -744,8 +799,18 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		end(domain.SendSkipped, "the chat is disabled")
 		return 0, false
 	}
+	// Do not retry this membership or reassign a refused send to a different account.
+	denied, err := s.store.MembershipDenied(ctx, send.ChatID, *send.UserbotID)
+	if err != nil {
+		end(domain.SendFailed, "Не удалось проверить доступ к чату.")
+		return 0, false
+	}
+	if denied {
+		end(domain.SendSkipped, "Ранее Telegram запретил этому аккаунту писать в чат.")
+		return 0, false
+	}
 	if chat.CooldownHours > 0 {
-		if last, err := s.store.LastChatSend(bg, chat.ID); err == nil && !last.IsZero() && s.now().Sub(last) < time.Duration(chat.CooldownHours)*time.Hour {
+		if last := chat.LastSentAt; last != nil && s.now().Sub(*last) < time.Duration(chat.CooldownHours)*time.Hour {
 			end(domain.SendSkipped, fmt.Sprintf("an advert was sent here less than %d h ago", chat.CooldownHours))
 			return 0, false
 		}
@@ -777,6 +842,7 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 	}
 
 	requeue := func(stage, reason string, wait time.Duration) (time.Duration, bool) {
+		event("provider_wait")
 		log.Warn("broadcast: flood wait", "stage", stage, "wait", wait.String())
 		if err := s.store.DelayUserbot(bg, *send.UserbotID, s.now().Add(wait), reason); err != nil {
 			end(domain.SendFailed, "Не удалось сохранить паузу Telegram.")
@@ -804,6 +870,7 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		if err := s.store.WaitForBroadcastJoin(bg, send.ID, now.Add(joinWaitLimit), now.Add(joinCheckInterval)); err != nil {
 			return fail("save join request", err)
 		}
+		event("awaiting_join")
 		log.Info("broadcast: awaiting join approval")
 		return 0, true
 	}
@@ -841,6 +908,10 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		info, err = joiner.JoinCampaignGroup(ctx, chat.Ref, *chat.TelegramID, topic)
 	} else {
 		info, err = bot.Join(ctx, chat.Ref)
+	}
+	if userbot.IsMembershipDenied(err) {
+		denyMembership()
+		return 0, true
 	}
 	if userbot.IsJoinRequestSent(err) {
 		if campaign {
@@ -976,12 +1047,18 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 		return 0, false
 	}
 	uncertain := func() {
+		event("uncertain")
 		if err := s.store.MarkBroadcastUncertain(bg, send.ID, "Telegram send result is unknown; check the chat before posting again"); err != nil {
 			log.Error("could not save uncertain broadcast result", "err", err)
 		}
 	}
 	sendStarted := s.now()
 	msgID, err := bot.SendJoined(ctx, info, text, img)
+	if userbot.IsMembershipDenied(err) {
+		revoke()
+		denyMembership()
+		return 0, true
+	}
 	definite := userbot.IsDefiniteWriteRejection(err)
 	if errors.As(err, &flood) {
 		revoke()
@@ -1043,7 +1120,9 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 			msgID, err = bot.SendJoined(gateCtx, info, text, img)
 			if err != nil || msgID <= 0 {
 				manualGate("Повторная отправка не подтверждена.")
-				if userbot.IsDefiniteWriteRejection(err) {
+				if userbot.IsMembershipDenied(err) {
+					denyMembership()
+				} else if userbot.IsDefiniteWriteRejection(err) {
 					reject(fmt.Sprintf("Telegram запретил отправку в этот чат после повторной попытки: %v", err))
 				} else if errors.As(err, &flood) {
 					end(domain.SendFailed, "Telegram refused the single retry")
@@ -1064,8 +1143,11 @@ func (s *Service) processSend(ctx context.Context, bot UserBot, send domain.Broa
 	}
 	if err = s.store.MarkSendSent(bg, send.ID, int64(msgID), link.InviteLink); err != nil {
 		log.Error("broadcast: sent but not saved", "message", msgID, "err", err)
+		uncertain()
+		return wait, true
 	}
 	_ = s.store.SetChatError(bg, chat.ID, "")
+	event("sent")
 	log.Info("broadcast: sent", "message", msgID, "ad", ad.ID)
 	return wait, true
 }
@@ -1145,11 +1227,11 @@ func (s *Service) checkStep(ctx context.Context, bot UserBot, userID int64, lega
 			if ctx.Err() != nil {
 				return time.Time{}
 			}
-			s.log.Warn("broadcast: check failed", "send", x.ID, "chat", x.ChatRef, "err", err)
+			s.log.Warn("broadcast: check failed", "send", x.ID, "chat_id", x.ChatID, "err", err)
 			_ = s.store.SkipSendCheck(bg, x.ID)
 		default:
 			if !alive {
-				s.log.Info("broadcast: advert was deleted", "send", x.ID, "chat", x.ChatRef)
+				s.log.Info("broadcast: advert was deleted", "send", x.ID, "chat_id", x.ChatID)
 			}
 			_ = s.store.SaveSendCheck(bg, x.ID, alive)
 		}
