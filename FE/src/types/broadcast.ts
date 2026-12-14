@@ -3,6 +3,8 @@
 export type UserbotState = "disabled" | "connecting" | "need_login" | "code_sent" | "need_password" | "ready";
 
 export interface UserbotStatus {
+  paused?: boolean;
+  proxy_mode?: "direct" | "shared" | "personal";
   slots?: number;
   ready_count?: number;
   state: UserbotState;
@@ -14,7 +16,16 @@ export interface UserbotStatus {
   code_delivery?: string;
 }
 
+export interface UserbotOverview extends UserbotStatus {
+  slot: number;
+  pause_until?: string;
+  pause_reason?: string;
+  active_run_id?: number;
+  stats: { sent: number; deleted: number; joins: number; failed: number; denied: number; uncertain: number; pending: number; last_sent?: string };
+}
+
 export interface BroadcastChat {
+  restricted_accounts?: number;
   id: number;
   ref: string;
   title: string;
@@ -99,6 +110,9 @@ export interface BroadcastSend {
   subscription_retried: boolean;
   moderator_checked?: boolean;
   uncertain: boolean;
+  processed_at?: string;
+  membership_denied?: boolean;
+  retryable?: boolean;
   survived: boolean | null;
   checks: number;
   checked_at: string | null;
@@ -108,6 +122,7 @@ export interface BroadcastSend {
 }
 
 export interface BroadcastAccountLoad {
+  paused?: boolean;
   slot?: number;
   user_id?: number;
   name?: string;

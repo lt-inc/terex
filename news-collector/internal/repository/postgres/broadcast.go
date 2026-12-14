@@ -34,8 +34,11 @@ CREATE TABLE IF NOT EXISTS news_collector.broadcast_sends(
  UNIQUE (run_id, chat_id));
 CREATE INDEX IF NOT EXISTS news_broadcast_sends_status ON news_collector.broadcast_sends(status, run_id);
 ALTER TABLE news_collector.ad_joins ADD COLUMN IF NOT EXISTS send_id bigint REFERENCES news_collector.broadcast_sends(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS news_ad_joins_send ON news_collector.ad_joins(send_id) WHERE send_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS news_collector.userbot_session(
  id integer PRIMARY KEY CONSTRAINT userbot_slot_positive CHECK (id > 0), data bytea NOT NULL, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE IF NOT EXISTS news_collector.userbot_settings(
+ slot integer PRIMARY KEY CHECK(slot>0), sealed bytea, paused boolean NOT NULL DEFAULT false);
 CREATE TABLE IF NOT EXISTS news_collector.userbot_pool(
  singleton boolean PRIMARY KEY CHECK(singleton), slot_count integer NOT NULL CHECK(slot_count > 0));
 `
@@ -52,16 +55,41 @@ func (s *Store) InitUserbotSlots(ctx context.Context, initial int) (int, error) 
 }
 
 // AllocateUserbotSlot stores an imported session together with its slot, if one was supplied.
-func (s *Store) AllocateUserbotSlot(ctx context.Context, sealed []byte) (int, error) {
+func (s *Store) AllocateUserbotSlot(ctx context.Context, sealed, proxy []byte, paused bool) (int, error) {
 	var id int
 	err := s.pool.QueryRow(ctx, `WITH allocated AS (
  UPDATE news_collector.userbot_pool SET slot_count=slot_count+1 WHERE singleton RETURNING slot_count
  ), imported AS (
  INSERT INTO news_collector.userbot_session(id,data)
  SELECT slot_count,$1::bytea FROM allocated WHERE $1::bytea IS NOT NULL
+ ), configured AS (
+ INSERT INTO news_collector.userbot_settings(slot,sealed,paused)
+ SELECT slot_count,$2::bytea,$3 FROM allocated
  )
- SELECT slot_count FROM allocated`, sealed).Scan(&id)
+ SELECT slot_count FROM allocated`, sealed, proxy, paused).Scan(&id)
 	return id, err
+}
+
+func (s *Store) UserbotSettings(ctx context.Context, slot int) ([]byte, bool, error) {
+	var data []byte
+	var paused bool
+	err := s.pool.QueryRow(ctx, `SELECT sealed,paused FROM news_collector.userbot_settings WHERE slot=$1`, slot).Scan(&data, &paused)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	return data, paused, err
+}
+
+func (s *Store) SetUserbotProxy(ctx context.Context, slot int, data []byte) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO news_collector.userbot_settings(slot,sealed) VALUES($1,$2)
+ ON CONFLICT(slot) DO UPDATE SET sealed=excluded.sealed`, slot, data)
+	return err
+}
+
+func (s *Store) SetUserbotPaused(ctx context.Context, slot int, paused bool) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO news_collector.userbot_settings(slot,paused) VALUES($1,$2)
+ ON CONFLICT(slot) DO UPDATE SET paused=excluded.paused`, slot, paused)
+	return err
 }
 
 func (s *Store) UserbotSession(ctx context.Context, slot int) ([]byte, error) {
@@ -89,13 +117,14 @@ const chatCols = `c.id, c.ref, c.title, c.keywords, c.note, c.enabled, c.cooldow
  (SELECT count(*) FROM news_collector.broadcast_sends s WHERE s.chat_id=c.id AND s.survived IS FALSE),
  (SELECT count(*) FROM news_collector.ad_joins j JOIN news_collector.broadcast_sends s ON s.id=j.send_id WHERE s.chat_id=c.id),
  (SELECT max(sent_at) FROM news_collector.broadcast_sends s WHERE s.chat_id=c.id AND s.status='sent'),
+ (SELECT count(DISTINCT userbot_id) FROM news_collector.broadcast_sends WHERE chat_id=c.id AND membership_denied),
  c.created_at,c.all_channels,c.subscription_moderator_id,c.rules_url,c.blacklisted_at,c.blacklist_reason,ARRAY(
  SELECT m.channel_id FROM news_collector.broadcast_chat_channels m WHERE m.chat_id=c.id ORDER BY m.channel_id),c.telegram_id`
 
 func scanChat(r pgx.Row) (domain.BroadcastChat, error) {
 	var c domain.BroadcastChat
 	err := r.Scan(&c.ID, &c.Ref, &c.Title, &c.Keywords, &c.Note, &c.Enabled, &c.CooldownHours, &c.JoinedAt, &c.LastError,
-		&c.Sent, &c.Survived, &c.Deleted, &c.Joins, &c.LastSentAt, &c.CreatedAt, &c.AllChannels, &c.ModeratorID, &c.RulesURL,
+		&c.Sent, &c.Survived, &c.Deleted, &c.Joins, &c.LastSentAt, &c.RestrictedAccounts, &c.CreatedAt, &c.AllChannels, &c.ModeratorID, &c.RulesURL,
 		&c.BlacklistedAt, &c.BlacklistReason, &c.ChannelIDs, &c.TelegramID)
 	if c.Keywords == nil {
 		c.Keywords = []string{}
@@ -209,16 +238,6 @@ func (s *Store) MarkChatJoined(ctx context.Context, id int64, title string, grou
 func (s *Store) SetChatError(ctx context.Context, id int64, msg string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_chats SET last_error=$2 WHERE id=$1`, id, msg)
 	return err
-}
-
-// LastChatSend is the time of the latest advert sent into the chat; zero when there was none.
-func (s *Store) LastChatSend(ctx context.Context, chatID int64) (time.Time, error) {
-	var t *time.Time
-	err := s.pool.QueryRow(ctx, `SELECT max(sent_at) FROM news_collector.broadcast_sends WHERE chat_id=$1 AND status='sent'`, chatID).Scan(&t)
-	if t == nil {
-		return time.Time{}, err
-	}
-	return *t, err
 }
 
 // ---- runs ----
@@ -345,10 +364,16 @@ func (s *Store) SetBroadcastRunStatus(ctx context.Context, id int64, status stri
 
 // ---- sends ----
 
+// The UI and the mutation must use the same eligibility rules.
+const retryableSend = `s.status='failed' AND s.message_id IS NULL AND s.first_message_id IS NULL
+ AND NOT s.membership_denied AND s.error NOT LIKE 'join:%INVITE_REQUEST_SENT%'
+ AND EXISTS (SELECT 1 FROM news_collector.broadcast_chats dest WHERE dest.id=s.chat_id AND dest.enabled AND dest.blacklisted_at IS NULL)
+ AND NOT s.uncertain AND NOT s.subscription_retried AND s.subscription_channel_id IS NULL AND s.subscription_account_id IS NULL`
+
 const sendCols = `s.id, s.run_id, s.chat_id, c.ref, c.title, s.ad_post_id, p.title, s.status, s.error, COALESCE(s.invite_link,''),
  s.message_id, s.survived, s.checks, s.checked_at, s.sent_at,
  (SELECT count(*) FROM news_collector.ad_joins j WHERE j.send_id=s.id), s.created_at,
- s.first_message_id,s.subscription_channel_id,s.subscription_state,s.subscription_note,s.subscription_retried,s.uncertain,s.userbot_id,COALESCE(s.processed_at,s.sent_at),s.moderator_checked`
+ s.first_message_id,s.subscription_channel_id,s.subscription_state,s.subscription_note,s.subscription_retried,s.uncertain,s.userbot_id,COALESCE(s.processed_at,s.sent_at),s.moderator_checked,s.membership_denied,(` + retryableSend + `)`
 const sendFrom = ` FROM news_collector.broadcast_sends s JOIN news_collector.broadcast_chats c ON c.id=s.chat_id
  JOIN news_collector.ad_posts p ON p.id=s.ad_post_id`
 
@@ -356,7 +381,7 @@ func scanSend(r pgx.Row) (domain.BroadcastSend, error) {
 	var x domain.BroadcastSend
 	err := r.Scan(&x.ID, &x.RunID, &x.ChatID, &x.ChatRef, &x.ChatTitle, &x.AdPostID, &x.AdTitle, &x.Status, &x.Error, &x.InviteLink,
 		&x.MessageID, &x.Survived, &x.Checks, &x.CheckedAt, &x.SentAt, &x.Joins, &x.CreatedAt,
-		&x.FirstMessageID, &x.SubscriptionChannelID, &x.SubscriptionState, &x.SubscriptionNote, &x.SubscriptionRetried, &x.Uncertain, &x.UserbotID, &x.ProcessedAt, &x.ModeratorChecked)
+		&x.FirstMessageID, &x.SubscriptionChannelID, &x.SubscriptionState, &x.SubscriptionNote, &x.SubscriptionRetried, &x.Uncertain, &x.UserbotID, &x.ProcessedAt, &x.ModeratorChecked, &x.MembershipDenied, &x.Retryable)
 	return x, err
 }
 
@@ -479,6 +504,20 @@ func (s *Store) MarkSendEnded(ctx context.Context, id int64, status, msg string)
 	return err
 }
 
+func (s *Store) MembershipDenied(ctx context.Context, chatID, userID int64) (bool, error) {
+	var denied bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM news_collector.broadcast_sends
+ WHERE chat_id=$1 AND userbot_id=$2 AND membership_denied)`, chatID, userID).Scan(&denied)
+	return denied, err
+}
+
+func (s *Store) MarkMembershipDenied(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends
+ SET status='failed', membership_denied=true, error='USER_BANNED_IN_CHANNEL',processed_at=now()
+ WHERE id=$1 AND status='sending'`, id)
+	return err
+}
+
 func (s *Store) BlacklistRejectedSend(ctx context.Context, id int64, reason string) error {
 	_, err := s.pool.Exec(ctx, `WITH rejected AS (
  UPDATE news_collector.broadcast_sends SET status='failed',error=$2,processed_at=now()
@@ -512,10 +551,7 @@ func (s *Store) RequeueSend(ctx context.Context, id int64, msg string) error {
 // RetryBroadcastSends puts the failed sends of a run back in the queue.
 func (s *Store) RetryBroadcastSends(ctx context.Context, runID int64) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE news_collector.broadcast_sends s SET status='queued', error='', processed_at=NULL
- WHERE run_id=$1 AND status='failed' AND message_id IS NULL AND first_message_id IS NULL
- AND error NOT LIKE 'join:%INVITE_REQUEST_SENT%'
- AND EXISTS (SELECT 1 FROM news_collector.broadcast_chats c WHERE c.id=s.chat_id AND c.blacklisted_at IS NULL)
- AND NOT uncertain AND NOT subscription_retried AND subscription_channel_id IS NULL AND subscription_account_id IS NULL`, runID)
+ WHERE run_id=$1 AND `+retryableSend, runID)
 	return tag.RowsAffected(), err
 }
 

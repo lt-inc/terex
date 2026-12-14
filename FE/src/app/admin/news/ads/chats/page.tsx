@@ -70,7 +70,7 @@ export default function BroadcastChatsPage() {
   const lost = chats.reduce((n, c) => n + c.deleted, 0);
   const sent = chats.reduce((n, c) => n + c.sent, 0);
   const filtered = chats.filter((c) => chatMatches(c, query) &&
-    (!enabledFilter || c.enabled === (enabledFilter === "enabled")) &&
+    (!enabledFilter || (enabledFilter === "restricted" ? !!c.restricted_accounts : c.enabled === (enabledFilter === "enabled"))) &&
     (!scope || (scope === "common" ? c.all_channels : scope === "unassigned"
       ? !c.all_channels && !c.channel_ids?.length : c.channel_ids?.includes(Number(scope)))));
   const lastPage = Math.max(0, Math.ceil(filtered.length / 50) - 1);
@@ -179,7 +179,7 @@ export default function BroadcastChatsPage() {
           {channels.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
         </select>
         <select className={input} aria-label="Включение рассылки" value={enabledFilter} onChange={(e) => { setEnabledFilter(e.target.value); setPage(0); setSelected([]); }}>
-          <option value="">Любой статус</option><option value="enabled">Включены</option><option value="disabled">Выключены</option>
+          <option value="">Любой статус</option><option value="enabled">Включены</option><option value="disabled">Выключены</option><option value="restricted">Есть ограничения аккаунтов</option>
         </select>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -228,6 +228,7 @@ export default function BroadcastChatsPage() {
                   <a className="font-medium text-sky-300 hover:underline" href={chatLink(c.ref)} target="_blank" rel="noreferrer">{c.title || c.ref}</a>
                   <div className="break-all text-xs text-slate-500">{c.title ? c.ref : c.joined_at ? "" : "ещё не вступали"}</div>
                   {c.note && <div className="mt-1 text-xs text-slate-400">{c.note}</div>}
+                  {!!c.restricted_accounts && <p className="text-xs text-amber-300">Ограничено аккаунтов в этом чате · {c.restricted_accounts}</p>}
                   {c.last_error && <div className="mt-1 text-xs text-amber-300">{c.last_error}</div>}
                 </td>
                 <td className="p-3 text-xs text-slate-300">{c.all_channels ? "Общий" : c.channel_ids?.map((id) => channels.find((ch) => ch.id === id)?.title ?? id).join(", ") || "Без привязки"}</td>

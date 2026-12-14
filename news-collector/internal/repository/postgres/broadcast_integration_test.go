@@ -392,7 +392,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	otherRun, err := s.CreateBroadcastRun(ctx, domain.BroadcastRun{Name: "small pass", ChannelID: &otherChannel,
 		Status: domain.RunRunning, DelayMin: 5, DelayMax: 10}, []SendPlan{{c1.ID, otherAd}})
 	must(err)
-	_, firstTurn, ok, err := s.ClaimBroadcastSend(ctx, at, 2001)
+	firstSend, firstTurn, ok, err := s.ClaimBroadcastSend(ctx, at, 2001)
 	must(err)
 	if !ok || firstTurn.ID != runs[0].ID {
 		t.Fatalf("the earlier repeated pass must receive the first turn: %+v", firstTurn)
@@ -469,6 +469,29 @@ func TestBroadcastLifecycle(t *testing.T) {
 		t.Fatalf("a later pass must remember the outstanding request: pending=%v err=%v", pending, err)
 	}
 
+	// A membership rejection is terminal for the send, never a global ban.
+	must(s.MarkMembershipDenied(ctx, firstSend.ID))
+	denied, err := s.BroadcastSend(ctx, firstSend.ID)
+	must(err)
+	dest, err := s.BroadcastChat(ctx, firstSend.ChatID)
+	must(err)
+	stats, err := s.BroadcastStats(ctx, time.Now().Add(-time.Hour))
+	must(err)
+	if !denied.MembershipDenied || denied.Retryable || dest.BlacklistedAt != nil || !dest.Enabled || dest.RestrictedAccounts != 1 || stats[2001].Denied != 1 {
+		t.Fatal("incorrect scope of membership denial")
+	}
+	if n, err := s.RetryBroadcastSends(ctx, firstTurn.ID); err != nil || n != 0 {
+		t.Fatal("membership denial was retried")
+	}
+	if _, err := s.PauseAllBroadcastRuns(ctx); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := s.BroadcastRun(ctx, otherRun)
+	must(err)
+	if stopped.Status != domain.RunPaused {
+		t.Fatal("bulk pause missed a running pass")
+	}
+
 	// An existing chat remains bound to its history.
 	must(s.MarkChatJoined(ctx, c2.ID, "Chat Two", 3000000001))
 	c2.Ref = "@chat_three"
@@ -491,13 +514,20 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 	_, err = s.InitUserbotSlots(ctx, 12)
 	must(err)
-	if slot, err := s.AllocateUserbotSlot(ctx, nil); err != nil || slot != 13 {
+	if slot, err := s.AllocateUserbotSlot(ctx, nil, nil, false); err != nil || slot != 13 {
 		t.Fatalf("could not allocate slot beyond former limit: %d %v", slot, err)
 	}
-	slot, err := s.AllocateUserbotSlot(ctx, []byte("sealed import"))
+	slot, err := s.AllocateUserbotSlot(ctx, []byte("sealed import"), []byte("sealed proxy"), true)
 	must(err)
 	if data, err := s.UserbotSession(ctx, slot); err != nil || string(data) != "sealed import" {
 		t.Fatalf("import and slot were not persisted together: %v", err)
+	}
+	if proxy, paused, err := s.UserbotSettings(ctx, slot); err != nil || !paused || string(proxy) != "sealed proxy" {
+		t.Fatal("missing slot settings")
+	}
+	must(s.SetUserbotProxy(ctx, slot, nil))
+	if proxy, paused, err := s.UserbotSettings(ctx, slot); err != nil || !paused || proxy != nil {
+		t.Fatal("removing a proxy must preserve the pause")
 	}
 	if count, err := s.InitUserbotSlots(ctx, 3); err != nil || count != slot {
 		t.Fatalf("the expanded pool did not survive initialization: %d %v", count, err)

@@ -11,6 +11,7 @@ import (
 )
 
 type BroadcastAccountLoad struct {
+	Paused      bool       `json:"paused"`
 	Slot        int        `json:"slot,omitempty"`
 	UserID      int64      `json:"user_id,omitempty"`
 	Name        string     `json:"name,omitempty"`
@@ -44,7 +45,7 @@ func (s *Service) broadcastAccountLoad(ctx context.Context, sends []domain.Broad
 			}
 			byID[st.UserID] = len(load)
 		}
-		load = append(load, BroadcastAccountLoad{Slot: slot + 1, UserID: st.UserID, Name: firstNonEmpty(st.Name, st.Username), State: st.State,
+		load = append(load, BroadcastAccountLoad{Paused: st.Paused, Slot: slot + 1, UserID: st.UserID, Name: firstNonEmpty(st.Name, st.Username), State: st.State,
 			PauseUntil: a.PauseUntil, PauseReason: a.PauseReason, ActiveRunID: a.RunID, ActiveChat: a.Chat})
 	}
 	for _, send := range sends {
@@ -77,7 +78,7 @@ func estimateBroadcastETA(now time.Time, run domain.BroadcastRun, sends []domain
 	var earliest time.Time
 	ready := make(map[int64]bool, len(accounts))
 	for _, account := range accounts {
-		if account.State != userbot.StateReady {
+		if account.Paused || account.State != userbot.StateReady {
 			continue
 		}
 		ready[account.UserID] = true
@@ -111,4 +112,37 @@ func estimateBroadcastETA(now time.Time, run domain.BroadcastRun, sends []domain
 	}
 	remaining := int(math.Ceil(earliest.Sub(now).Seconds() + now.Sub(since).Seconds()*float64(run.Queued)/float64(completed)))
 	return &remaining
+}
+
+type AccountOverview struct {
+	Slot int `json:"slot"`
+	userbot.Status
+	Stats       postgres.AccountStats `json:"stats"`
+	PauseUntil  *time.Time            `json:"pause_until,omitempty"`
+	PauseReason string                `json:"pause_reason,omitempty"`
+	ActiveRunID *int64                `json:"active_run_id,omitempty"`
+}
+
+func (s *Service) UserbotOverview(ctx context.Context) ([]AccountOverview, error) {
+	now := s.now()
+	stats, err := s.store.BroadcastStats(ctx, now.Add(-7*24*time.Hour))
+	if err != nil {
+		return nil, err
+	}
+	activities, err := s.store.BroadcastActivities(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	active := map[int64]postgres.BroadcastActivity{}
+	for _, a := range activities {
+		active[a.UserID] = a
+	}
+	out := []AccountOverview{}
+	for i, bot := range s.userbots.snapshot() {
+		st := bot.Status()
+		st.Phone = ""
+		a := active[st.UserID]
+		out = append(out, AccountOverview{Slot: i + 1, Status: st, Stats: stats[st.UserID], PauseUntil: a.PauseUntil, PauseReason: a.PauseReason, ActiveRunID: a.RunID})
+	}
+	return out, nil
 }

@@ -21,6 +21,9 @@ export default function RunPage() {
   const [run, setRun] = useState<BroadcastRunDetail | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [query, setQuery] = useState("");
+  const [account, setAccount] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
 
   const load = useCallback(async () => {
@@ -50,6 +53,16 @@ export default function RunPage() {
     }
   }
 
+  const sends = run?.sends ?? [];
+  const retryable = sends.filter((s) => s.retryable).length;
+  const denied = sends.filter((s) => s.membership_denied).length;
+  const uncertain = sends.filter((s) => s.uncertain).length;
+  const shown = sends.filter((s) => (!account || String(s.userbot_id) === account)
+    && (!filter || s.status === filter || (filter === "denied" && s.membership_denied)
+      || (filter === "uncertain" && s.uncertain) || (filter === "retry" && s.retryable)
+      || (filter === "deleted" && s.survived === false))
+    && [s.chat_title, s.chat_ref, s.error, s.ad_title].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+
   return (
     <div className="flex flex-col gap-5 p-4 sm:p-6">
       <h1 className="text-xl font-semibold">Проход #{id}{run?.name ? ` · ${run.name}` : ""}</h1>
@@ -68,7 +81,7 @@ export default function RunPage() {
               {run.campaign_channel_id ? <Link className="ml-auto text-sm text-sky-300 underline" href="/admin/news/ads/campaigns">Управление кампанией</Link> : <div className="ml-auto flex flex-wrap gap-2">
                 {run.status === "running" && <button type="button" className={button} disabled={busy} onClick={() => void act("pause")}>Пауза</button>}
                 {run.status === "paused" && <button type="button" className="rounded-lg bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-500 disabled:opacity-40" disabled={busy} onClick={() => void act("resume")}>Запустить</button>}
-                {run.failed > 0 && run.status !== "cancelled" && <button type="button" className={button} disabled={busy} onClick={() => void act("retry")}>Повторить ошибки ({run.failed})</button>}
+                {retryable > 0 && run.status !== "cancelled" && <button type="button" className={button} disabled={busy} onClick={() => void act("retry")}>Повторить допустимые ошибки ({retryable})</button>}
                 {!!run.repeat_hours && <button type="button" className={button} disabled={busy} onClick={() => void act("stop-repeat")}>Остановить автоповтор ({run.repeat_hours} ч)</button>}
                 {(run.status === "running" || run.status === "paused") && <button type="button" className={button} disabled={busy} onClick={() => setConfirmCancel(true)}>Отменить</button>}
               </div>}
@@ -134,7 +147,27 @@ export default function RunPage() {
           </section>
 
           <section>
-            <h2 className="mb-2 font-medium">Отправки</h2>
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+              <h2 className="mr-auto text-base font-medium">Отправки · {shown.length} из {sends.length}</h2>
+              <input aria-label="Поиск по отправкам" className={button} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Чат, пост или ошибка" />
+              <select aria-label="Аккаунт" className={button} value={account} onChange={(e) => setAccount(e.target.value)}>
+                <option value="">Все аккаунты</option>
+                {run.accounts?.filter((a) => a.user_id).map((a) => <option key={a.user_id} value={a.user_id}>{a.name || a.user_id}</option>)}
+              </select>
+              <select aria-label="Статус отправки" className={button} value={filter} onChange={(e) => setFilter(e.target.value)}>
+                <option value="">Все статусы</option>
+                {Object.entries(SEND_STATUS_LABEL).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+                <option value="denied">Запреты аккаунту · {denied}</option>
+                <option value="uncertain">Нужна проверка · {uncertain}</option>
+                <option value="retry">Доступен повтор · {retryable}</option>
+                <option value="deleted">Удалено · {run.deleted}</option>
+              </select>
+            </div>
+            {(denied > 0 || uncertain > 0) && <div className="mb-3 flex flex-wrap gap-3 text-sm text-amber-300">
+              {denied > 0 && <button className="underline" onClick={() => {setAccount("");setQuery("");setFilter("denied");}}>Запреты в отдельных чатах · {denied}</button>}
+              {uncertain > 0 && <button className="underline" onClick={() => {setAccount("");setQuery("");setFilter("uncertain");}}>Сверить с Telegram · {uncertain}</button>}
+              <span>Эти отправки не попадут в повтор.</span>
+            </div>}
             <div className="overflow-x-auto rounded-xl border border-slate-700">
               <table className="w-full min-w-[820px] text-left text-sm">
                 <thead className="bg-slate-800 text-xs text-slate-400">
@@ -148,7 +181,7 @@ export default function RunPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {run.sends.map((s) => (
+                  {shown.map((s) => (
                     <tr key={s.id} className="border-t border-slate-700 align-top">
                       <td className="p-3">
                         <div>{s.chat_title || s.chat_ref}</div>
@@ -156,7 +189,7 @@ export default function RunPage() {
                       </td>
                       <td className="p-3">{s.ad_title}</td>
                       <td className="p-3">
-                        <span className={s.status === "failed" ? "text-red-300" : s.status === "sent" ? "text-emerald-300" : s.status === "awaiting_join" ? "text-amber-300" : "text-slate-300"}>{s.uncertain ? "Результат требует проверки" : SEND_STATUS_LABEL[s.status]}</span>
+                        <span className={s.status === "failed" ? "text-red-300" : s.status === "sent" ? "text-emerald-300" : s.status === "awaiting_join" ? "text-amber-300" : "text-slate-300"}>{s.uncertain ? "Результат требует проверки" : s.membership_denied ? "Этому аккаунту нельзя писать в чат" : SEND_STATUS_LABEL[s.status]}</span>
                         {s.subscription_state === "subscribed" && <div className="text-xs text-emerald-300">Подписка подтверждена · канал {s.subscription_channel_id}</div>}
                         {s.subscription_state === "manual" && <div className="text-xs text-amber-300">Подписка требует ручной проверки</div>}
                         {s.subscription_note && <div className="max-w-xs text-xs text-amber-200">{s.subscription_note}</div>}
@@ -168,7 +201,7 @@ export default function RunPage() {
                         {s.status === "sent" ? <span className={s.survived === false ? "text-amber-300" : "text-slate-300"}>{survivalLabel(s.survived, s.checks)}</span> : "—"}
                       </td>
                       <td className="p-3 text-right font-semibold">{s.status === "sent" ? s.joins : "—"}</td>
-                      <td className="p-3 whitespace-nowrap text-slate-400">{s.sent_at ? relativeTime(s.sent_at) : "—"}</td>
+                      <td className="p-3 whitespace-nowrap text-slate-400">{s.sent_at ? relativeTime(s.sent_at) : s.processed_at ? relativeTime(s.processed_at) : "—"}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -10,13 +10,17 @@ import type {
   ChatFinding,
   ChatSearchProfile,
   UserbotStatus,
+  UserbotOverview,
 } from "@/types/broadcast";
 
 const base = "/news/broadcast";
 const json = (method: string, data: unknown): RequestInit => ({ method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) });
 
 export const fetchUserbot = (signal?: AbortSignal, slot = 1) => request<UserbotStatus>(`${base}/userbot?slot=${slot}`, { signal });
-export const addUserbotSlot = (input: { session?: string; phone?: string; expected_user_id?: number } = {}) =>
+export const fetchUserbots = (signal?: AbortSignal) => request<UserbotOverview[]>(`${base}/userbot/overview`, { signal });
+export const setUserbotProxy = (slot: number, proxy: string) => request<UserbotStatus>(`${base}/userbot/proxy?slot=${slot}`, json("PUT", { proxy }));
+export const pauseUserbot = (slot: number, paused: boolean) => request<UserbotStatus>(base + "/userbot/participation?slot=" + slot, json("PUT", { paused }));
+export const addUserbotSlot = (input: { paused?: boolean; proxy?: string; session?: string; phone?: string; expected_user_id?: number } = {}) =>
   request<{ slot: number }>(`${base}/userbot/slots`, json("POST", input));
 export const userbotLogin = (phone: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/login?slot=${slot}`, json("POST", { phone }));
 export const userbotCode = (code: string, slot = 1) => request<UserbotStatus>(`${base}/userbot/code?slot=${slot}`, json("POST", { code }));
@@ -54,6 +58,7 @@ export const fetchCampaign = (id: number, signal?: AbortSignal) => request<Campa
 export const saveCampaign = (input: BroadcastCampaign) =>
   request<CampaignOverview>(`${base}/campaigns/${input.channel_id}`, json("PUT", input));
 
+export const pauseAllRuns = () => request<{updated: number}>(base + "/runs/pause-all", { method: "POST" });
 export const fetchBroadcastRuns = (signal?: AbortSignal) => request<BroadcastRun[]>(`${base}/runs`, { signal });
 export const fetchBroadcastRun = (id: number, signal?: AbortSignal) => request<BroadcastRunDetail>(`${base}/runs/${id}`, { signal });
 export const createBroadcastRun = (input: BroadcastRunInput) => request<BroadcastRun>(`${base}/runs`, json("POST", input));

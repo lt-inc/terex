@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ type userbotPool struct {
 	mu       sync.RWMutex
 	createMu sync.Mutex
 	bots     []UserBot
+	slots    []*botSlot
 	ctx      context.Context
 	config   userbot.Config
 }
@@ -27,8 +29,7 @@ type userbotPool struct {
 func (p *userbotPool) snapshot() []UserBot {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	// Entries are append-only and keep their original slot numbers.
-	return p.bots
+	return slices.Clone(p.bots)
 }
 
 func (s *Service) StartUserbotPool(ctx context.Context, cfg userbot.Config, initial int) error {
@@ -38,27 +39,131 @@ func (s *Service) StartUserbotPool(ctx context.Context, cfg userbot.Config, init
 	}
 	s.userbots.ctx, s.userbots.config = ctx, cfg
 	for slot := 1; slot <= count; slot++ {
-		s.startUserbot(slot)
+		sealed, paused, err := s.store.UserbotSettings(ctx, slot)
+		if err != nil {
+			return err
+		}
+		var proxy string
+		if sealed != nil {
+			proxy, err = s.sealer.Open(sealed)
+			if err != nil || proxy == "" || userbot.ValidateProxy(proxy) != nil {
+				// Fail closed only for this account, allow replacing the broken setting.
+				proxy = "invalid"
+			}
+		}
+		s.startUserbot(slot, proxy, paused)
 	}
 	return nil
 }
 
-func (s *Service) startUserbot(slot int) {
-	p := &s.userbots
+type botSlot struct {
+	mu   sync.Mutex
+	stop context.CancelFunc
+	done chan struct{}
+}
+
+// Login, logout, network changes and a worker step cannot overlap on one session.
+func (p *userbotPool) lockSlot(slot int) (*botSlot, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if slot < 1 || slot > len(p.slots) {
+		return nil, fmt.Errorf("%w: выберите аккаунт", domain.ErrInvalid)
+	}
+	entry := p.slots[slot-1]
+	if !entry.mu.TryLock() {
+		return nil, fmt.Errorf("%w: аккаунт занят, повторите после завершения операции", domain.ErrConflict)
+	}
+	return entry, nil
+}
+
+func (p *userbotPool) configFor(raw string) userbot.Config {
 	cfg := p.config
+	if raw != "" {
+		cfg.PersonalProxy = true
+		cfg.Proxy = raw
+	}
+	return cfg
+}
+
+func (s *Service) startUserbot(slot int, raw string, paused bool) {
+	p := &s.userbots
+	cfg := p.configFor(raw)
+	cfg.Paused = paused
 	cfg.Log = s.log.With("slot", slot)
 	cfg.Storage = SessionStore{Store: s.store, Sealer: s.sealer, Slot: slot}
 	bot := userbot.New(cfg)
+	ctx, cancel := context.WithCancel(p.ctx)
+	done := make(chan struct{})
 	p.mu.Lock()
-	p.bots = append(p.bots, bot)
+	if slot > len(p.bots) {
+		p.bots = append(p.bots, bot)
+		p.slots = append(p.slots, &botSlot{})
+	} else {
+		p.bots[slot-1] = bot
+	}
+	entry := p.slots[slot-1]
+	entry.stop, entry.done = cancel, done
 	p.mu.Unlock()
-	go bot.Run(p.ctx)
+	go func() { defer close(done); bot.Run(ctx) }()
+}
+
+func (s *Service) sealProxy(raw string) ([]byte, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	if err := userbot.ValidateProxy(raw); err != nil {
+		return nil, fmt.Errorf("%w: %s", domain.ErrInvalid, err)
+	}
+	return s.sealer.Seal(raw)
+}
+
+func (s *Service) SetUserbotProxy(ctx context.Context, slot int, raw string) error {
+	entry, err := s.userbots.lockSlot(slot)
+	if err != nil {
+		return err
+	}
+	defer entry.mu.Unlock()
+	st := s.UserbotStatus(slot)
+	if st.State == userbot.StateCodeSent || st.State == userbot.StateNeedPassword {
+		return fmt.Errorf("%w: сначала завершите вход", domain.ErrConflict)
+	}
+	raw = strings.TrimSpace(raw)
+	data, err := s.sealProxy(raw)
+	if err != nil {
+		return err
+	}
+	if err = s.store.SetUserbotProxy(ctx, slot, data); err != nil {
+		return err
+	}
+	entry.stop()
+	<-entry.done
+	s.startUserbot(slot, raw, st.Paused)
+	s.log.Info("userbot route changed", "slot", slot, "personal", raw != "")
+	return nil
+}
+
+func (s *Service) SetUserbotPaused(ctx context.Context, slot int, paused bool) error {
+	entry, err := s.userbots.lockSlot(slot)
+	if err != nil {
+		return err
+	}
+	defer entry.mu.Unlock()
+	bot, ok := s.userbots.snapshot()[slot-1].(*userbot.Manager)
+	if !ok {
+		return domain.ErrConflict
+	}
+	if err = s.store.SetUserbotPaused(ctx, slot, paused); err != nil {
+		return err
+	}
+	bot.SetPaused(paused)
+	s.log.Info("userbot participation changed", "slot", slot, "paused", paused)
+	return nil
 }
 
 var nonDigit = regexp.MustCompile(`[^0-9]`)
 var importPhone = regexp.MustCompile(`^\+?[0-9]{7,15}$`)
 
-func (s *Service) AddUserbot(ctx context.Context, file []byte, phone string, expectedUserID int64) (int, error) {
+func (s *Service) AddUserbot(ctx context.Context, file []byte, phone string, expectedUserID int64, raw string, paused bool) (int, error) {
 	p := &s.userbots
 	if p.ctx == nil || s.sealer == nil {
 		return 0, fmt.Errorf("%w: юзербот не настроен", domain.ErrInvalid)
@@ -66,6 +171,11 @@ func (s *Service) AddUserbot(ctx context.Context, file []byte, phone string, exp
 	p.createMu.Lock()
 	defer p.createMu.Unlock()
 
+	raw = strings.TrimSpace(raw)
+	proxy, err := s.sealProxy(raw)
+	if err != nil {
+		return 0, err
+	}
 	var sealed []byte
 	if len(file) != 0 {
 		phone = strings.TrimSpace(phone)
@@ -81,7 +191,7 @@ func (s *Service) AddUserbot(ctx context.Context, file []byte, phone string, exp
 			return 0, err
 		}
 		probe, cancel := context.WithTimeout(ctx, 18*time.Second)
-		memory, account, err := userbot.VerifyImportedSession(probe, p.config, data)
+		memory, account, err := userbot.VerifyImportedSession(probe, p.configFor(raw), data)
 		cancel()
 		if err != nil {
 			return 0, fmt.Errorf("%w: %s", domain.ErrInvalid, err)
@@ -104,11 +214,11 @@ func (s *Service) AddUserbot(ctx context.Context, file []byte, phone string, exp
 		}
 	}
 
-	slot, err := s.store.AllocateUserbotSlot(ctx, sealed)
+	slot, err := s.store.AllocateUserbotSlot(ctx, sealed, proxy, paused)
 	if err != nil {
 		return 0, err
 	}
-	s.startUserbot(slot)
+	s.startUserbot(slot, raw, paused)
 	return slot, nil
 }
 

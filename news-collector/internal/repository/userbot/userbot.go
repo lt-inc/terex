@@ -8,13 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/net/proxy"
 
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/auth"
@@ -52,6 +48,8 @@ func (e *FloodError) Error() string { return fmt.Sprintf("flood wait %s", e.Wait
 
 // Status is what the panel shows about the account.
 type Status struct {
+	Paused       bool   `json:"paused"`
+	ProxyMode    string `json:"proxy_mode"`
 	Slots        int    `json:"slots"`
 	ReadyCount   int    `json:"ready_count"`
 	State        string `json:"state"`
@@ -79,11 +77,13 @@ type Image struct {
 }
 
 type Config struct {
-	APIID   int
-	APIHash string
-	Proxy   string // optional socks5://[user:pass@]host:port for MTProto
-	Storage telegram.SessionStorage
-	Log     *slog.Logger
+	APIID         int
+	APIHash       string
+	Paused        bool
+	PersonalProxy bool
+	Proxy         string // optional socks5://[user:pass@]host:port for MTProto
+	Storage       telegram.SessionStorage
+	Log           *slog.Logger
 }
 
 // Manager keeps one MTProto connection alive and serves requests on it.
@@ -127,7 +127,12 @@ func (m *Manager) Configured() bool { return m.cfg.APIID != 0 && m.cfg.APIHash !
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	st := Status{State: m.state, Phone: m.phone, LastError: m.lastErr}
+	st := Status{Paused: m.cfg.Paused, State: m.state, Phone: m.phone, LastError: m.lastErr, ProxyMode: "direct"}
+	if m.cfg.PersonalProxy {
+		st.ProxyMode = "personal"
+	} else if m.cfg.Proxy != "" {
+		st.ProxyMode = "shared"
+	}
 	if m.state == StateCodeSent {
 		st.CodeDelivery = m.codeDelivery
 	}
@@ -139,6 +144,12 @@ func (m *Manager) Status() Status {
 		}
 	}
 	return st
+}
+
+func (m *Manager) SetPaused(paused bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cfg.Paused = paused
 }
 
 // Ready reports whether the account can send now.
@@ -155,25 +166,6 @@ func (m *Manager) set(state string, err error) {
 	if err != nil {
 		m.lastErr = err.Error()
 	}
-}
-
-func (m *Manager) dialer() (dcs.DialFunc, error) {
-	if m.cfg.Proxy == "" {
-		return nil, nil
-	}
-	u, err := url.Parse(m.cfg.Proxy)
-	if err != nil || u.Host == "" {
-		return nil, errors.New("USERBOT_PROXY must look like socks5://host:port")
-	}
-	d, err := proxy.FromURL(u, proxy.Direct)
-	if err != nil {
-		return nil, err
-	}
-	cd, ok := d.(proxy.ContextDialer)
-	if !ok {
-		return func(ctx context.Context, network, addr string) (net.Conn, error) { return d.Dial(network, addr) }, nil
-	}
-	return cd.DialContext, nil
 }
 
 // Run connects and reconnects until the context ends.

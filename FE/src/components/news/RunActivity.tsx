@@ -10,6 +10,7 @@ const pauseLabels: Record<string, string> = {
 
 function accountStatus(account: BroadcastAccountLoad) {
   if (account.active_run_id) return `Отправляется · ${account.active_chat ?? "чат"}`;
+  if (account.paused) return "Приостановлен вручную";
   if (account.pause_until && account.state === "ready") {
     const until = new Date(account.pause_until).toLocaleString("ru-RU");
     return `${pauseLabels[account.pause_reason ?? ""] ?? "Пауза"} · до ${until}`;
