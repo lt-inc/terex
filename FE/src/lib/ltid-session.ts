@@ -2,7 +2,9 @@
 // only, no Node imports) because the middleware verifies the session on every request.
 export const SESSION_COOKIE = "terex_session";
 export const OAUTH_COOKIE = "terex_ltid_oauth";
-export const SESSION_TTL_SECONDS = 12 * 60 * 60;
+// A session lives a week and is renewed while it is in use (see refreshedSession): the panel signs you out only after
+// a week without opening it. It used to be a fixed 12 hours from the sign-in, which logged you out in the middle of work.
+export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 export interface LtidConfig {
   publicURL: string; // ltID issuer / browser URL
@@ -133,6 +135,26 @@ export function isAllowedEmail(config: LtidConfig, email: string): boolean {
 
 export async function createSession(config: LtidConfig, email: string, now = Date.now()): Promise<string> {
   return signToken({ email, exp: Math.floor(now / 1000) + SESSION_TTL_SECONDS }, config.sessionSecret);
+}
+
+// The session cookie's attributes; the sign-in callback and the renewal must agree on them.
+export function sessionCookieOptions(config: LtidConfig) {
+  return { httpOnly: true, secure: config.appURL.startsWith("https://"), sameSite: "lax" as const, path: "/", maxAge: SESSION_TTL_SECONDS };
+}
+
+// A new session cookie for someone who is using the panel: when a valid session has less than half of its time left,
+// a fresh one for the full time is returned, otherwise null (nothing to renew, or the session is not valid at all).
+export async function refreshedSession(
+  value: string | undefined,
+  config: LtidConfig | null,
+  now = Date.now(),
+): Promise<string | null> {
+  if (!config) return null;
+  const payload = await verifyToken(value, config.sessionSecret, now);
+  const email = payload && typeof payload.email === "string" ? payload.email : "";
+  if (!payload || !email || !isAllowedEmail(config, email) || typeof payload.exp !== "number") return null;
+  const left = payload.exp - Math.floor(now / 1000);
+  return left < SESSION_TTL_SECONDS / 2 ? createSession(config, email, now) : null;
 }
 
 // The allow-list is re-checked on every request, so removing an address revokes access at once.

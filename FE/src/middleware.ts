@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { runtimeLtidConfig, sessionFromCookie, SESSION_COOKIE } from "./lib/ltid-session";
+import { refreshedSession, runtimeLtidConfig, sessionCookieOptions, sessionFromCookie, SESSION_COOKIE } from "./lib/ltid-session";
 import { accessDetail, accessStatus, adminAccess, requiresBasicChallenge, type AdminAccessConfig } from "./lib/admin-access";
 
 function runtimeConfig(): AdminAccessConfig {
@@ -17,6 +17,13 @@ export async function middleware(request: NextRequest) {
   const ltid = credentials.mode === "ltid" ? runtimeLtidConfig() : null;
   const session = ltid ? await sessionFromCookie(request.cookies.get(SESSION_COOKIE)?.value, ltid) : null;
   const access = adminAccess(request.nextUrl.pathname, request.method, request.headers, credentials, session);
+  if (access === "operator" && ltid && session) {
+    // Someone who is working keeps the session: it is renewed once less than half of it is left.
+    const fresh = await refreshedSession(request.cookies.get(SESSION_COOKIE)?.value, ltid);
+    const next = NextResponse.next();
+    if (fresh) next.cookies.set(SESSION_COOKIE, fresh, sessionCookieOptions(ltid));
+    return next;
+  }
   if (access === "operator" || access === "service" || access === "oauth_callback" || access === "pairing_payload") return NextResponse.next();
   const isAPI = request.nextUrl.pathname.startsWith("/api/");
   // Signed-out browser navigation goes straight to ltID instead of showing an error page.
