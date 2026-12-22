@@ -3,8 +3,11 @@ package twitch
 import "time"
 
 type AdmissionRequest struct {
-	Epoch int64 `json:"epoch"`
-	Limit int   `json:"limit"`
+	// WorkBudgetMS is a soft stop between complete grants. HTTP cancellation
+	// remains the hard deadline for the entire transaction.
+	WorkBudgetMS int64 `json:"work_budget_ms,omitempty"`
+	Epoch        int64 `json:"epoch"`
+	Limit        int   `json:"limit"`
 }
 type DownloadGrant struct {
 	AdmissionSequence int64      `json:"admission_sequence,omitempty"`
