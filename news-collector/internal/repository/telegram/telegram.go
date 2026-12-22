@@ -121,10 +121,17 @@ func (c *Client) GetMe(ctx context.Context, token string) (Me, error) {
 	return me, err
 }
 
+func (c *Client) MemberCount(ctx context.Context, token, chatID string) (int, error) {
+	var n int
+	err := c.call(ctx, token, "getChatMemberCount", map[string]any{"chat_id": ChatParam(chatID)}, &n)
+	return n, err
+}
+
 type Chat struct {
-	ID    int64  `json:"id"`
-	Type  string `json:"type"`
-	Title string `json:"title"`
+	Username string `json:"username"`
+	ID       int64  `json:"id"`
+	Type     string `json:"type"`
+	Title    string `json:"title"`
 }
 
 func (c *Client) GetChat(ctx context.Context, token, chatID string) (Chat, error) {

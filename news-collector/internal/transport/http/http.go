@@ -55,6 +55,7 @@ func Handler(a *API) http.Handler {
 	api.HandleFunc("DELETE /api/sources/{id}", a.deleteSource)
 	api.HandleFunc("POST /api/sources/{id}/fetch", a.fetchSource)
 
+	api.HandleFunc("GET /api/channel-stats", a.channelStats)
 	api.HandleFunc("GET /api/channels", a.listChannels)
 	api.HandleFunc("POST /api/channels", a.saveChannel)
 	api.HandleFunc("PATCH /api/channels/{id}", a.saveChannel)
@@ -289,6 +290,20 @@ func (a *API) membership(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	write(w, http.StatusOK, out)
+}
+
+func (a *API) channelStats(w http.ResponseWriter, r *http.Request) {
+	days := map[string]int{"": 7, "1": 1, "7": 7, "30": 30}[r.URL.Query().Get("days")]
+	if days == 0 {
+		http.Error(w, "days must be 1, 7 or 30", 400)
+		return
+	}
+	out, err := a.Svc.ChannelStats(r.Context(), days)
+	if err != nil {
+		a.fail(w, r, err)
+		return
+	}
+	write(w, 200, out)
 }
 
 func (a *API) listChannels(w http.ResponseWriter, r *http.Request) {

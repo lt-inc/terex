@@ -188,6 +188,12 @@ func TestAllocatorPersistsDistinctWeightedGrantsAndAcceptsImports(t *testing.T) 
 			t.Fatal(err)
 		}
 	}
+	// Simulate a slow coordinator: the first complete grant must survive
+	// a spent planning budget and be redelivered without a second charge.
+	partial, err := s.AllocateTwitchDownloads(ctx, twitch.AdmissionRequest{Limit: 10, WorkBudgetMS: 1}, now)
+	if err != nil || len(partial.Grants) != 1 || partial.DailyRemaining != 9 {
+		t.Fatal("partial admission", partial, err)
+	}
 	grants, err := s.AllocateTwitchDownloads(ctx, twitch.AdmissionRequest{Limit: 10}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -205,6 +211,9 @@ func TestAllocatorPersistsDistinctWeightedGrantsAndAcceptsImports(t *testing.T) 
 		if g.Format == "compilation" {
 			n++
 		}
+	}
+	if !seen[partial.Grants[0].ClipID] {
+		t.Fatal("partial grant not redelivered")
 	}
 	if n != 7 {
 		t.Fatal("weighted distribution", n, grants)

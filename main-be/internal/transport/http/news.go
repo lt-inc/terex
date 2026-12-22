@@ -17,7 +17,7 @@ type NewsProxy struct {
 	Client     *http.Client
 }
 
-var newsPath = regexp.MustCompile(`^(status|llm(/settings|/usage)?|articles|sources(/test|/\d{1,18}(/fetch)?)?|channels(/\d{1,18}(/(verify|test))?)?|flows(/\d{1,18}(/(generate|generate-site|stories))?)?|posts(/\d{1,18}(/(approve|reject|hold|preview|images))?)?|site/articles(/\d{1,18}(/(publish|reject))?)?|ads(/(templates(/\d{1,18})?|images(/\d{1,18})?|channels/\d{1,18}/news|recipients|preview|teasers|\d{1,18}(/(send|archive|restore|revoke))?))?|broadcast/(userbot(/(login|code|password|logout|slots|proxy|overview|participation))?|chats(/import|/\d{1,18})?|runs(/\d{1,18}(/(pause|resume|cancel|retry))?)?))$`)
+var newsPath = regexp.MustCompile(`^(status|channel-stats|llm(/settings|/usage)?|articles|sources(/test|/\d{1,18}(/fetch)?)?|channels(/\d{1,18}(/(verify|test))?)?|flows(/\d{1,18}(/(generate|generate-site|stories))?)?|posts(/\d{1,18}(/(approve|reject|hold|preview|images))?)?|site/articles(/\d{1,18}(/(publish|reject))?)?|ads(/(templates(/\d{1,18})?|images(/\d{1,18})?|channels/\d{1,18}/news|recipients|preview|teasers|\d{1,18}(/(send|archive|restore|revoke))?))?|broadcast/(userbot(/(login|code|password|logout|slots|proxy|overview|participation))?|chats(/import|/\d{1,18})?|runs(/\d{1,18}(/(pause|resume|cancel|retry))?)?))$`)
 
 var newsDiscoveryPath = regexp.MustCompile(`^broadcast/(runs/pause-all|campaigns/\d{1,18}|chats/(bulk|\d{1,18}/restore)|runs/\d{1,18}/(stop-repeat|include-new-chats|fixed-recipients)|search/\d{1,18}(/(run|findings|review|import))?)$`)
 

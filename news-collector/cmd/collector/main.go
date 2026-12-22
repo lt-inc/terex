@@ -133,6 +133,7 @@ func main() {
 	prometheus.MustRegister(svc.MetricsCollector())
 	go svc.Run(ctx)
 	go svc.RunAdTracker(ctx)
+	go svc.RunChannelStats(ctx)
 	sources, err := discovery.ParseCatalogSources(os.Getenv("NEWS_CHAT_CATALOG_SOURCES"))
 	if err != nil {
 		log.Warn("chat catalog configuration rejected", "err", err)

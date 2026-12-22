@@ -416,8 +416,19 @@ func (s *Store) AllocateTwitchDownloads(ctx context.Context, q twitch.AdmissionR
 	}
 	// A revalidated source already charged today can receive its replacement
 	// grant even after the distinct-source budget is exhausted.
-	targetCount := q.Limit
-	for len(out.Grants) < targetCount {
+	// Leave time for the last reservation, COMMIT and delivery. A client
+	// timeout rolls back every grant in the transaction. Stop only at a
+	// complete grant boundary, keeping existing grants eligible for redelivery.
+	budget := 9 * time.Second
+	if q.WorkBudgetMS > 0 && q.WorkBudgetMS < budget.Milliseconds() {
+		budget = time.Duration(q.WorkBudgetMS) * time.Millisecond
+	}
+	partial := false
+	for len(out.Grants) < q.Limit {
+		if out.Mode == "enforce" && len(out.Grants) > 0 && time.Since(started) >= budget {
+			partial = true
+			break
+		}
 		comp, shorts := []*allocationFlow{}, []*allocationFlow{}
 		for _, af := range flows {
 			for len(af.Candidates) > 0 && selected[af.Candidates[0].ClipID] {
@@ -546,6 +557,9 @@ func (s *Store) AllocateTwitchDownloads(ctx context.Context, q twitch.AdmissionR
 		return out, nil
 	}
 	phase = "commit"
+	if partial {
+		phase = "partial_commit"
+	}
 	err = tx.Commit(ctx)
 	committed = err == nil
 	return out, err

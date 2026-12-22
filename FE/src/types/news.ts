@@ -286,3 +286,21 @@ export interface NewsAdInput {
   items?: { post_id: number; text: string }[];
   image_id?: number | null;
 }
+
+export interface ChannelStats {
+  id: number;
+  title: string;
+  chat_id: string;
+  checked: string | null;
+  issue: string;
+  polling: boolean;
+  members: number | null;
+  as_of: string | null;
+  change: number | null;
+  start: string | null;
+  trend: number[] | null;
+  joined: number;
+  left: number;
+  reach: { posts: number; views: number; comments: number; forwards: number; partial: boolean } | null;
+  reach_at: string | null;
+}

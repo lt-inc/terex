@@ -54,6 +54,9 @@ func TestAdmissionsTimeoutBacksOffAndRecoveryQueuesOnlyOnce(t *testing.T) {
 	if n, err := s.queueAdmissions(context.Background(), cfg); err != nil || n != 1 {
 		t.Fatal("recovered grant was not queued", n, err)
 	}
+	if api.limit != admissionBufferSize/2 {
+		t.Fatal("retry did not shrink", api.limit)
+	}
 	if _, err := s.queueAdmissions(context.Background(), cfg); err != nil || api.calls != 2 || store.queued != 1 {
 		t.Fatal("successful allocation bypassed normal polling interval", api.calls, store.queued, err)
 	}

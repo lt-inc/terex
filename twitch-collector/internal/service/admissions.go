@@ -28,6 +28,7 @@ func (s *Service) queueAdmissions(ctx context.Context, cfg twitch.CollectorConfi
 		s.mu.Unlock()
 		return 0, nil
 	}
+	failures := s.admissionsFailures
 	s.lastAdmissionsAt = started
 	s.mu.Unlock()
 	defer func() {
@@ -63,7 +64,17 @@ func (s *Service) queueAdmissions(ctx context.Context, cfg twitch.CollectorConfi
 		return 0, fmt.Errorf("durable admissions queue unavailable")
 	}
 	buffer := admissionBufferLimit(cfg.Settings)
-	result, err := api.Admissions(ctx, twitch.AdmissionRequest{Epoch: cfg.Epoch, Limit: buffer})
+	// Shrink retries even when talking to an older coordinator which ignores
+	// the soft budget. This never changes the project's daily quota.
+	for failures > 0 && buffer > 1 {
+		buffer /= 2
+		failures--
+	}
+	req := twitch.AdmissionRequest{Epoch: cfg.Epoch, Limit: buffer}
+	if deadline, ok := ctx.Deadline(); ok {
+		req.WorkBudgetMS = max(1, time.Until(deadline).Milliseconds()*3/5)
+	}
+	result, err := api.Admissions(ctx, req)
 	if err != nil {
 		return 0, err
 	}

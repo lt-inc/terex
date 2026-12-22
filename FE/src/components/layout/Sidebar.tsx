@@ -98,6 +98,7 @@ const ADMIN_GROUPS = [
       { href: "/admin/news/ads", label: "Реклама" },
       { href: "/admin/news/sources", label: "Источники" },
       { href: "/admin/news/channels", label: "Telegram-каналы" },
+      { href: "/admin/news/analytics", label: "Статистика каналов" },
     ],
   },
   {

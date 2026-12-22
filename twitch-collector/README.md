@@ -35,7 +35,7 @@ main-be before the regular allocator can issue a newer admission.
 Control-plane intervals: `COLLECTOR_CONFIG_INTERVAL=5s` (request timeout 8s),
 `COLLECTOR_CONFIG_MAX_AGE=30s`, `COLLECTOR_PRESSURE_INTERVAL=15s`,
 `COLLECTOR_ADMISSIONS_INTERVAL=1m`, `COLLECTOR_ELIGIBILITY_INTERVAL=1m`.
-`COLLECTOR_ADMISSIONS_TIMEOUT=15s` bounds allocation requests. Failed requests
+`COLLECTOR_ADMISSIONS_TIMEOUT=15s` bounds allocation requests. The collector gives the coordinator 60% of the remaining timeout (at most 9 seconds) before it stops starting additional reservations and commits complete grants. The next request redelivers unclaimed grants. Consecutive failures halve the requested batch down to one without changing quotas. Failed requests
 retry after 15, 30 and then 60 seconds, avoiding a new allocation transaction on
 every five-second control refresh. An expired reconciliation pass does not start
 another allocation; the 30-second config freshness gate and reset fencing remain.
