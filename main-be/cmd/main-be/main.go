@@ -26,9 +26,9 @@ import (
 	llmservice "terex/main-be/internal/service/llm"
 	"terex/main-be/internal/service/monitor"
 	"terex/main-be/internal/service/publish"
+	qpublish "terex/main-be/internal/service/quedula"
 	"terex/main-be/internal/service/storagelifecycle"
 	telegramservice "terex/main-be/internal/service/telegram"
-	tiktokservice "terex/main-be/internal/service/tiktok"
 	twitchservice "terex/main-be/internal/service/twitch"
 	"terex/main-be/internal/service/twitchmonitor"
 	"terex/main-be/internal/service/twitchreset"
@@ -103,7 +103,11 @@ func run() error {
 	pubMgr := &publish.Manager{Clips: store, Jobs: store, Broker: br, Gpu: gpu}
 	flow := &workflowservice.Service{Repo: store, Coordinator: store, Accounts: store, Clips: store, Gpu: gpu, Gateway: gpu.WorkflowGateway(), Broker: br, RedirectURL: cfg.OAuthRedirectURL, AppURL: cfg.AppPublicURL}
 	pubMgr.Workflow = flow
-	tiktokSvc := &tiktokservice.Service{Repo: store, Workflow: flow, Gpu: gpu, URL: cfg.TikTokUploaderURL, Token: cfg.TikTokUploaderToken, WorkerToken: cfg.TikTokWorkerToken, AppURL: cfg.AppPublicURL}
+	publishAPI := qpublish.New(store, flow, gpu, cfg.QuedulaInternalURL, cfg.ServiceToken)
+	if publishAPI != nil {
+		flow.Quedula = publishAPI.Enqueue
+		go publishAPI.Run(ctx)
+	}
 	mon := &monitor.Service{Channels: store, Feed: youtube.New(), Jobs: jobSvc}
 	ytFlows := &ytflow.Service{Repo: store, Gateway: gpu.WorkflowGateway(), Feed: youtube.New(), Jobs: jobSvc,
 		Cfg: ytflow.Config{QuotaDaily: cfg.YTQuotaDaily, ReservePublish: cfg.YTQuotaReservePublish, ReserveStats: cfg.YTQuotaReserveStats, RSSEvery: cfg.YTRSSInterval}}
@@ -127,7 +131,7 @@ func run() error {
 	api := &thttp.API{Jobs: jobSvc, Assets: assetSvc, Publish: pubMgr, Monitor: mon, Workflow: flow,
 		Twitch: twitchSvc, Storage: storageSvc, Reset: resetSvc, Auth: &thttp.OperatorAuth{Username: cfg.AdminUsername, Password: cfg.AdminPassword, ServiceToken: cfg.ServiceToken, AllowedOrigin: cfg.AppPublicURL},
 		Collector: &thttp.CollectorProxy{URL: cfg.CollectorURL, Token: cfg.CollectorToken},
-		TikTok:    tiktokSvc,
+		Quedula:   publishAPI,
 		YouTube:   ytFlows,
 		Watermark: &watermarkservice.Service{Feed: youtube.New(), Frames: gpu.WorkflowGateway()},
 		LLM:       llmSvc,

@@ -25,6 +25,7 @@ type ConfirmedBroker interface {
 	PublishConfirmed(context.Context, string, any) error
 }
 type Service struct {
+	Quedula     func(w.Command) bool
 	Repo        domain.WorkflowRepo
 	Coordinator domain.CoordinatorRepo
 	Accounts    domain.AccountRepo
@@ -100,8 +101,14 @@ func (s *Service) Tick(ctx context.Context) error {
 			return err
 		}
 		queue := w.QueuePublish
-		if o.Kind == "publish_tiktok" {
-			queue = w.QueueTikTokPublish
+		if o.Kind == "publish_quedula" || o.Kind == "publish_tiktok" {
+			if o.Kind == "publish_quedula" && (s.Quedula == nil || !s.Quedula(cmd)) {
+				continue
+			}
+			if err = s.Repo.MarkOutbox(ctx, o.ID, nil); err != nil {
+				return err
+			}
+			continue
 		}
 		if o.Kind == "render_revision" {
 			queue = w.QueueRender

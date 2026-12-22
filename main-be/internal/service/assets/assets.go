@@ -133,6 +133,9 @@ func (s *Service) AccountNames(ctx context.Context) (map[string][]string, error)
 
 // CreateAccount upserts an account; the optional auth file goes to gpu-be and is never stored here.
 func (s *Service) CreateAccount(ctx context.Context, a domain.Account, authFile []byte) (domain.Account, error) {
+	if strings.EqualFold(strings.TrimSpace(a.Platform), "tiktok") {
+		return a, fmt.Errorf("%w: подключите TikTok через Quedula", domain.ErrInvalid)
+	}
 	if len(authFile) > 0 {
 		b, o, err := s.Gpu.PutAuthFile(ctx, a.Platform, a.Name, authFile)
 		if err != nil {
@@ -144,6 +147,9 @@ func (s *Service) CreateAccount(ctx context.Context, a domain.Account, authFile 
 }
 
 func (s *Service) UpdateAccount(ctx context.Context, id int64, u domain.AccountUpdate) (domain.Account, error) {
+	if u.Platform != nil && strings.EqualFold(strings.TrimSpace(*u.Platform), "tiktok") {
+		return domain.Account{}, domain.ErrInvalid
+	}
 	return s.Accounts.UpdateAccount(ctx, id, u, nil, nil)
 }
 
@@ -151,6 +157,9 @@ func (s *Service) DeleteAccount(ctx context.Context, id int64) error {
 	a, err := s.Accounts.GetAccount(ctx, id)
 	if err != nil {
 		return err
+	}
+	if a.QuedulaOwner != nil {
+		return fmt.Errorf("%w: отключите ключ или измените доступ в Quedula", domain.ErrInvalid)
 	}
 	if err := s.Accounts.DeleteAccount(ctx, id); err != nil {
 		return err

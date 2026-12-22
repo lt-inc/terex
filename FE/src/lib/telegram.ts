@@ -47,7 +47,7 @@ export function sameTelegramChannel(a: DestinationAccount, c: DestinationChannel
 }
 
 /**
- * Destinations of a YouTube flow: connected YouTube accounts, and Telegram channels from the
+ * Destinations of a YouTube flow: YouTube and Quedula TikTok accounts, and Telegram channels from the
  * "Telegram-каналы" list. A channel already used by a flow keeps its account; a new one is
  * created on save. Telegram accounts without a listed channel stay visible so old flows show.
  */
@@ -56,6 +56,8 @@ export function flowDestinations(accounts: DestinationAccount[], channels: Desti
   const offline = (a: DestinationAccount) => (a.connection_state !== "connected" ? " (не подключён)" : "");
   for (const a of accounts.filter((x) => x.platform === "youtube"))
     out.push({ value: `a:${a.id}`, label: `YouTube · ${a.remote_account_name || a.name}${offline(a)}`, disabled: a.connection_state !== "connected" });
+  for (const a of accounts.filter((x) => x.platform === "tiktok"))
+    out.push({ value: `a:${a.id}`, label: `TikTok · ${a.remote_account_name || a.name}${offline(a)}`, disabled: a.connection_state !== "connected" });
   const tg = accounts.filter((x) => x.platform === "telegram");
   const linked = new Set<number>();
   for (const c of channels) {

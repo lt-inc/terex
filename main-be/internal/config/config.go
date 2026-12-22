@@ -27,9 +27,6 @@ type Config struct {
 	StoryEngineURL              string
 	QuedulaInternalURL          string
 	StoryEngineToken            string
-	TikTokUploaderURL           string
-	TikTokUploaderToken         string
-	TikTokWorkerToken           string
 	TwitchCleanupEnabled        bool
 	TwitchCleanupInterval       time.Duration
 	TwitchResetInterval         time.Duration
@@ -66,9 +63,6 @@ func Load() Config {
 		StoryEngineURL:              os.Getenv("STORY_ENGINE_URL"),
 		QuedulaInternalURL:          os.Getenv("QUEDULA_INTERNAL_URL"),
 		StoryEngineToken:            os.Getenv("STORY_SERVICE_TOKEN"),
-		TikTokUploaderURL:           os.Getenv("TIKTOK_UPLOADER_URL"),
-		TikTokUploaderToken:         os.Getenv("TIKTOK_UPLOADER_SERVICE_TOKEN"),
-		TikTokWorkerToken:           os.Getenv("TIKTOK_WORKER_TOKEN"),
 		TwitchCleanupEnabled:        os.Getenv("TWITCH_CLEANUP_ENABLED") == "true",
 		TwitchCleanupInterval:       positiveDuration("TWITCH_CLEANUP_INTERVAL", time.Hour),
 		TwitchResetInterval:         positiveDuration("TWITCH_RESET_INTERVAL", 5*time.Second),

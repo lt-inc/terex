@@ -187,37 +187,14 @@ export async function proxyAPIRequest(
   if (
     access !== "operator" &&
     access !== "service" &&
-    access !== "oauth_callback" &&
-    access !== "pairing_payload"
+    access !== "oauth_callback"
   )
     return accessFailure(access, config.auth);
-
-  const origin =
-    access === "pairing_payload" ? request.headers.get("origin") : null;
-  const cors = (response: Response) => {
-    if (origin) {
-      response.headers.set("Access-Control-Allow-Origin", origin);
-      response.headers.set("Vary", "Origin");
-    }
-    response.headers.set("Cache-Control", "no-store");
-    return response;
-  };
-  if (access === "pairing_payload" && request.method === "OPTIONS") {
-    const response = new Response(null, {
-      status: 204,
-      headers: {
-        "Access-Control-Allow-Methods": "POST",
-        "Access-Control-Allow-Headers": "Content-Type",
-        "Access-Control-Max-Age": "600",
-      },
-    });
-    return cors(response);
-  }
 
   const target = backendTarget(config.backendURL, segments, inbound.search);
   if (!target) {
     const response = jsonResponse(503, "Backend API is not configured.");
-    return access === "pairing_payload" ? cors(response) : response;
+    return response;
   }
 
   const init: RequestInit & { duplex?: "half" } = {
@@ -227,42 +204,15 @@ export async function proxyAPIRequest(
     cache: "no-store",
   };
   if (request.method !== "GET" && request.method !== "HEAD" && request.body) {
-    if (access === "pairing_payload") {
-      if (
-        !(request.headers.get("content-type") || "")
-          .toLowerCase()
-          .startsWith("application/json")
-      )
-        return cors(jsonResponse(415, "Pairing payload must be JSON."));
-      const reader = request.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        size += value.byteLength;
-        if (size > 1024 * 1024) {
-          await reader.cancel();
-          return cors(jsonResponse(413, "Pairing payload is too large."));
-        }
-        chunks.push(value);
-      }
-      const body = new Uint8Array(size);
-      let position = 0;
-      for (const chunk of chunks) {
-        body.set(chunk, position);
-        position += chunk.length;
-      }
-      init.body = body;
-    } else init.body = request.body;
+    init.body = request.body;
     init.duplex = "half";
   }
 
   try {
     const response = responseFromBackend(await fetcher(target, init), access);
-    return access === "pairing_payload" ? cors(response) : response;
+    return response;
   } catch {
     const response = jsonResponse(502, "Internal API is unavailable.");
-    return access === "pairing_payload" ? cors(response) : response;
+    return response;
   }
 }

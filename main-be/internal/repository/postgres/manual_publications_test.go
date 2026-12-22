@@ -140,7 +140,7 @@ func TestManualPublicationReadiness(t *testing.T) {
 	if _, e := s.CreateManualPublication(ctx, clip, u, now); !errors.Is(e, domain.ErrConflict) {
 		t.Fatal("disconnected account accepted", e)
 	}
-	if _, e := s.pool.Exec(ctx, `UPDATE accounts SET platform='tiktok',connection_state='connected',credential_ref='{"bucket":"tiktok-sessions","object":"test.json"}' WHERE id=$1`, u.AccountID); e != nil {
+	if _, e := s.pool.Exec(ctx, `UPDATE accounts SET platform='tiktok',connection_state='connected',credential_ref='{"bucket":"quedula","object":"test.json"}' WHERE id=$1`, u.AccountID); e != nil {
 		t.Fatal(e)
 	}
 	u.Platform = "tiktok"
@@ -291,17 +291,7 @@ func TestManualVerifiedSourceWithoutActiveFlow(t *testing.T) {
 		t.Fatal(e)
 	}
 	now = now.Add(96 * time.Hour)
-	a, e := s.CreateAccount(ctx, domain.Account{Platform: "tiktok", Name: "manual TikTok"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = s.SetAccountConnection(ctx, a.ID, "connected", "12345", []byte(`{"bucket":"tiktok-sessions","object":"test.json"}`), nil, nil, ""); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = s.pool.Exec(ctx, `UPDATE accounts SET session_version=1 WHERE id=$1`, a.ID); e != nil {
-		t.Fatal(e)
-	}
-	u := manualRequest(t, s, v.ClipID, a.ID)
+	u := manualRequest(t, s, v.ClipID, tikTokTestAccount(t, s))
 	u.Platform = "tiktok"
 	u.MediaKind = "source"
 	options, e := s.ClipPublicationOptions(ctx, v.ClipID)
@@ -312,13 +302,13 @@ func TestManualVerifiedSourceWithoutActiveFlow(t *testing.T) {
 		t.Fatal("stale source accepted without scoped consent", e)
 	}
 	u.FreshnessOverride = true
-	if _, e := s.pool.Exec(ctx, `INSERT INTO twitch_channel_limits(youtube_channel_id,timezone,daily_shorts,daily_compilations)VALUES('tiktok:12345','UTC',0,1)`); e != nil {
+	if _, e := s.pool.Exec(ctx, `INSERT INTO twitch_channel_limits(youtube_channel_id,timezone,daily_shorts,daily_compilations)VALUES('tiktok:45bea8a6-212a-4744-874b-f541cd2198da','UTC',0,1)`); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := s.CreateManualPublication(ctx, v.ClipID, u, now); !errors.Is(e, domain.ErrConflict) {
 		t.Fatal("manual publication bypassed quota", e)
 	}
-	if _, e := s.pool.Exec(ctx, `UPDATE twitch_channel_limits SET daily_shorts=3 WHERE youtube_channel_id='tiktok:12345'`); e != nil {
+	if _, e := s.pool.Exec(ctx, `UPDATE twitch_channel_limits SET daily_shorts=3 WHERE youtube_channel_id='tiktok:45bea8a6-212a-4744-874b-f541cd2198da'`); e != nil {
 		t.Fatal(e)
 	}
 	p, e := s.CreateManualPublication(ctx, v.ClipID, u, now)
@@ -328,8 +318,8 @@ func TestManualVerifiedSourceWithoutActiveFlow(t *testing.T) {
 	if !p.Manual || p.RevisionID == u.RevisionID {
 		t.Fatal("missing detached source snapshot", p)
 	}
-	cmd := nextCommand(t, s, now.Add(time.Second), "publish_tiktok")
-	lease, e := s.ClaimWorkflow(ctx, &w.ClaimRequest{Command: cmd, WorkerID: "tiktok"}, now.Add(time.Second))
+	cmd := nextCommand(t, s, now.Add(time.Second), "publish_quedula")
+	lease, e := s.ClaimWorkflow(ctx, &w.ClaimRequest{Command: cmd, WorkerID: "quedula"}, now.Add(time.Second))
 	if e != nil || !lease.Granted || lease.Publication.Media != v.Original || lease.Publication.MediaSHA256 != v.SHA256 || lease.Publication.Visibility != "private" {
 		t.Fatal("source dispatch", lease, e)
 	}

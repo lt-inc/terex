@@ -87,6 +87,7 @@ export interface AssetCardData {
 }
 
 export interface AccountRecord {
+  quedula_owner?: string | null;
   id: number;
   version?: number;
   platform: string;
@@ -101,24 +102,6 @@ export interface AccountRecord {
   connection_error?: string;
   last_checked_at?: string | null;
   session_version?: number;
-}
-
-export interface TikTokConnection {
-  account_id: number;
-  status: string;
-  proxy_mode: "default" | "direct" | "custom";
-  proxy_display?: string;
-  custom_proxy_configured?: boolean;
-  pairing_token?: string;
-  expires_at?: string;
-  pairing_expires_at?: string;
-  payload_url?: string;
-  remote_account_id?: string;
-  username?: string;
-  display_name?: string;
-  session_version?: number;
-  error?: string;
-  last_checked_at?: string;
 }
 
 export interface AssetRecord {

@@ -164,8 +164,8 @@ func (s *Store) SaveYTFlow(ctx context.Context, f domain.YTFlow, create bool) (d
 	if err != nil {
 		return f, fmt.Errorf("%w: account not found", domain.ErrInvalid)
 	}
-	if platform != "youtube" && platform != "telegram" {
-		return f, fmt.Errorf("%w: destination must be a YouTube or Telegram account", domain.ErrInvalid)
+	if platform != "youtube" && platform != "telegram" && platform != "tiktok" {
+		return f, fmt.Errorf("%w: destination must be a YouTube, TikTok or Telegram account", domain.ErrInvalid)
 	}
 	if f.Enabled && (state != "connected" || remote == "") {
 		return f, fmt.Errorf("%w: connect the destination account and confirm its channel first", domain.ErrInvalid)
