@@ -6,10 +6,10 @@ import (
 	"terex/main-be/internal/domain"
 )
 
-const accountCols = "id, platform, name, url, note, bucket, file_name, connection_state,remote_account_id,connection_error,connection_checked_at,connection_scopes,credential_expires_at,connection_version,credential_ref->>'display_name',session_version"
+const accountCols = "id, platform, name, url, note, bucket, file_name, connection_state,remote_account_id,connection_error,connection_checked_at,connection_scopes,credential_expires_at,connection_version,credential_ref->>'display_name',session_version,quedula_owner::text"
 
 func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
-	rows, err := s.pool.Query(ctx, "SELECT "+accountCols+" FROM accounts ORDER BY id")
+	rows, err := s.pool.Query(ctx, "SELECT "+accountCols+" FROM accounts WHERE platform<>'tiktok' OR quedula_owner IN (SELECT owner_id FROM quedula_connections WHERE sealed_key IS NOT NULL) ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
@@ -17,7 +17,7 @@ func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
 	out := []domain.Account{}
 	for rows.Next() {
 		var a domain.Account
-		if err := rows.Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion); err != nil {
+		if err := rows.Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion, &a.QuedulaOwner); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -28,12 +28,16 @@ func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
 func (s *Store) GetAccount(ctx context.Context, id int64) (domain.Account, error) {
 	var a domain.Account
 	err := s.pool.QueryRow(ctx, "SELECT "+accountCols+" FROM accounts WHERE id=$1", id).
-		Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion)
+		Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion, &a.QuedulaOwner)
 	return a, mapErr(err)
 }
 
 func (s *Store) GetOrCreateAccount(ctx context.Context, platform, name string) (int64, error) {
 	var id int64
+	if platform == "tiktok" {
+		err := s.pool.QueryRow(ctx, "SELECT id FROM accounts WHERE platform='tiktok' AND name=$1 AND quedula_owner IS NOT NULL AND connection_state='connected'", name).Scan(&id)
+		return id, err
+	}
 	err := s.pool.QueryRow(ctx, `INSERT INTO accounts(platform, name) VALUES ($1,$2)
 		ON CONFLICT (platform, name) DO UPDATE SET name = EXCLUDED.name RETURNING id`, platform, name).Scan(&id)
 	return id, err
@@ -61,7 +65,7 @@ func (s *Store) UpdateAccount(ctx context.Context, id int64, u domain.AccountUpd
 		platform = COALESCE($2, platform), name = COALESCE($3, name),
 		url = COALESCE($4, url), note = COALESCE($5, note),
 		bucket = COALESCE($6, bucket), file_name = COALESCE($7, file_name)
-		WHERE id=$1`, id, u.Platform, u.Name, u.URL, u.Note, bucket, file)
+		WHERE id=$1 AND platform<>'tiktok'`, id, u.Platform, u.Name, u.URL, u.Note, bucket, file)
 	if err != nil {
 		return domain.Account{}, err
 	}
@@ -74,7 +78,7 @@ func (s *Store) DeleteAccount(ctx context.Context, id int64) error {
 }
 
 func (s *Store) AccountNamesByPlatform(ctx context.Context) (map[string][]string, error) {
-	rows, err := s.pool.Query(ctx, "SELECT platform, name FROM accounts ORDER BY name")
+	rows, err := s.pool.Query(ctx, "SELECT platform, name FROM accounts WHERE platform<>'tiktok' OR (quedula_owner IS NOT NULL AND connection_state='connected') ORDER BY name")
 	if err != nil {
 		return nil, err
 	}

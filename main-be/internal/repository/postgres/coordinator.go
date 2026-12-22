@@ -207,6 +207,9 @@ func (s *Store) ClaimWorkflow(ctx context.Context, q *workflow.ClaimRequest, now
 		}
 		meta := workflow.Metadata{Title: p.Title, Description: p.Description, Hashtags: p.Hashtags, CategoryID: p.CategoryID, MadeForKids: p.MadeForKids}
 		visibility := p.Visibility
+		if visibility == "" && p.Platform == "tiktok" {
+			visibility = "private"
+		}
 		if visibility == "" || p.Platform == "telegram" { // a channel post is always public
 			visibility = "public"
 		}
@@ -430,14 +433,6 @@ func (s *Store) CheckpointWorkflow(ctx context.Context, q *workflow.CheckpointRe
 	if err = tx.QueryRow(ctx, `SELECT phase FROM publication_attempts WHERE id=$1`, q.AttemptID).Scan(&previousPhase); err != nil {
 		return false, err
 	}
-	// The worker persists the claim before this acknowledgement and starts
-	// physical operations only afterwards. A lost Claim reply must not create
-	// a registry entry whose release token never reached the worker.
-	if _, err = tx.Exec(ctx, `INSERT INTO tiktok_worker_operations(attempt_id,publication_id,lease_token,started_at)
- SELECT $1,p.id,$2,$3 FROM publications p WHERE p.id=$4 AND p.platform='tiktok'
- ON CONFLICT(attempt_id) DO NOTHING`, q.AttemptID, q.LeaseToken, now, pid); err != nil {
-		return false, err
-	}
 	if err = persistCheckpoint(ctx, tx, q.AttemptID, pid, q.Checkpoint, now); err != nil {
 		return false, err
 	}
@@ -555,7 +550,7 @@ func (s *Store) FailWorkflow(ctx context.Context, q *workflow.FailRequest, now t
 		if err = tx.QueryRow(ctx, `SELECT p.platform,COALESCE((a.checkpoint->>'final_request_started')::bool,FALSE) FROM publications p JOIN publication_attempts a ON a.publication_id=p.id WHERE a.id=$1`, q.AttemptID).Scan(&provider, &uncertain); err != nil {
 			return false, err
 		}
-		if provider == "tiktok" && uncertain {
+		if provider == "tiktok" && uncertain && q.Code != "auth_required" {
 			q.Retryable = false
 			state = "needs_attention"
 			q.Code = "upload_unknown"

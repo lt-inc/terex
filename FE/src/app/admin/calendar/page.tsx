@@ -10,8 +10,6 @@ import {
   fetchPublications,
   updatePublication,
   savePublicationCaption,
-  reconcileTikTokPublication,
-  retryTikTokAfterAbsence,
   fetchTwitchPolicyPreview,
 } from "@/lib/api";
 import {
@@ -51,50 +49,14 @@ const statuses = [
   "verifying",
 ];
 const tiktokStates: Record<string, [string, string]> = {
-  waiting_worker: [
-    "Ждёт TikTok исполнителя",
-    "Видео готово; публикация ждёт свободного и подключённого TikTok исполнителя.",
-  ],
-  uploading: [
-    "Загружается в TikTok",
-    "Исполнитель передаёт видео. Не запускайте повторную загрузку.",
-  ],
-  verifying: [
-    "Проверяется результат",
-    "Видео передано; исполнитель проверяет создание поста и его адрес.",
-  ],
-  auth_required: [
-    "Нужно войти в TikTok",
-    "Откройте Accounts и переподключите этот TikTok аккаунт.",
-  ],
-  operator_required: [
-    "Требуется действие оператора",
-    "TikTok запросил подтверждение. Откройте браузер исполнителя в Accounts.",
-  ],
-  upload_preflight_failed: [
-    "Не удалось подготовить или передать видео",
-    "Publish ещё не отправлялся. Проверьте соединение и исполнителя; после окончания операции можно повторить подготовку.",
-  ],
-  processing: [
-    "Подготовка публикации или проверка устройства",
-    "Если TikTok запросил подтверждение, откройте браузер исполнителя в Accounts. Переданный файл сохраняется на время проверки.",
-  ],
-  upload_unknown: [
-    "Результат загрузки неизвестен",
-    "TikTok мог создать пост. Повторная загрузка запрещена до сверки; проверьте посты аккаунта и состояние исполнителя.",
-  ],
-  published: [
-    "Опубликовано в TikTok",
-    "Пост подтверждён, ссылка доступна ниже.",
-  ],
-  publishing: [
-    "Пост отправляется в TikTok",
-    "Исполнитель подтверждает публикацию. Повторная отправка не требуется.",
-  ],
-  blocked: [
-    "TikTok публикация удерживается",
-    "Причина указана ниже. После устранения причины сервер проверит возможность продолжения.",
-  ],
+  waiting_worker: ["В очереди", "Видео ожидает передачи в Quedula."],
+  uploading: ["Загрузка", "Видео передаётся в Quedula."],
+  auth_required: ["Проверьте доступ", "Обновите ключ Quedula и доступ к каналу в Accounts."],
+  processing: ["Обработка", "Ожидаем подтверждения публикации от Quedula."],
+  upload_unknown: ["Результат неизвестен", "Проверьте публикацию в Quedula. Повторная отправка остановлена."],
+  published: ["Опубликовано в TikTok", "Публикация подтверждена."],
+  publishing: ["Публикация", "Quedula отправляет ролик в TikTok."],
+  blocked: ["Публикация приостановлена", "Проверьте причину ниже."],
 };
 function tiktokState(event: PublicationEvent) {
   if (event.error_code && tiktokStates[event.error_code])
@@ -412,9 +374,7 @@ function EventModal({
   const [freshnessOverride, setFreshnessOverride] = useState(false);
   const [caption, setCaption] = useState(event.caption || "");
   const tiktok = event.platform === "tiktok";
-  const [remoteURL, setRemoteURL] = useState("");
   const unknownTikTokUpload = tiktok && tiktokState(event) === "upload_unknown";
-  const [confirmAbsent, setConfirmAbsent] = useState(false);
   useEffect(
     () => setCaption(event.caption || ""),
     [event.caption, event.version],
@@ -552,41 +512,6 @@ function EventModal({
       setBusy(false);
     }
   }
-  async function reconcile() {
-    setBusy(true);
-    setError("");
-    try {
-      if (remoteURL.trim()) {
-        const url = new URL(remoteURL.trim());
-        if (
-          url.protocol !== "https:" ||
-          !["tiktok.com", "www.tiktok.com"].includes(url.hostname) ||
-          !/^\/@[^/]+\/video\/\d+\/?$/.test(url.pathname)
-        )
-          throw new Error(
-            "Укажите полный адрес поста: https://www.tiktok.com/@аккаунт/video/…",
-          );
-      }
-      onChanged(
-        await reconcileTikTokPublication(
-          event.id,
-          event.version,
-          remoteURL.trim() || undefined,
-        ),
-      );
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function retryAfterAbsence() {
-    setBusy(true);
-    setError("");
-    try { onChanged(await retryTikTokAfterAbsence(event.id, event.version)); }
-    catch (failure) { setError(failure instanceof Error ? failure.message : String(failure)); }
-    finally { setBusy(false); }
-  }
   return (
     <div
       className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
@@ -628,7 +553,7 @@ function EventModal({
                 href="/admin/accounts"
                 className="inline-block text-sm text-indigo-300"
               >
-                Подключение и браузер TikTok →
+                Подключение Quedula →
               </Link>
             )}
             <label className="block text-sm text-slate-300">
@@ -663,32 +588,6 @@ function EventModal({
             >
               Сохранить подпись без рендера
             </button>
-            {unknownTikTokUpload && (
-              <div className="space-y-2 border-t border-slate-600 pt-3">
-                <label className="block text-xs text-slate-300">
-                  Адрес подтверждённого поста (если известен)
-                  <input
-                    className={`${cls} mt-1 w-full`}
-                    value={remoteURL}
-                    disabled={busy}
-                    onChange={(event) => setRemoteURL(event.target.value)}
-                    placeholder="https://www.tiktok.com/@account/video/…"
-                  />
-                </label>
-                <button
-                  className={button}
-                  disabled={busy}
-                  onClick={() => void reconcile()}
-                >
-                  Сверить результат — без повторной загрузки
-                </button>
-                {event.state === "needs_attention" && <button className={`${button} text-amber-200`} disabled={busy} onClick={() => setConfirmAbsent(true)}>Пост отсутствует — разрешить новую попытку</button>}
-                <p className="text-xs text-slate-400">
-                  Сервер проверит адрес и владельца поста. Если подтверждения
-                  нет, состояние останется неопределённым.
-                </p>
-              </div>
-            )}
           </div>
         )}
         {twitchPublication &&
@@ -966,13 +865,6 @@ function EventModal({
           }}
         />
       )}
-      {confirmAbsent && <ConfirmAction
-        title="Подтвердить отсутствие поста в TikTok"
-        message={`Вы открыли TikTok профиль аккаунта «${event.account_name}», проверили опубликованные и обрабатываемые посты и убедились, что этого видео нет? Если пост уже создан, новая попытка может создать дубль. Предпочтительно сначала сверить результат по адресу существующего поста. Подтверждение разрешит одну новую попытку этой публикации и будет сохранено в истории.`}
-        confirmLabel="Я проверил профиль: поста нет"
-        onCancel={() => setConfirmAbsent(false)}
-        onConfirm={() => { setConfirmAbsent(false); void retryAfterAbsence(); }}
-      />}
     </div>
   );
 }

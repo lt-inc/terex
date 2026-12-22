@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
+import QuedulaPanel from "@/components/records/QuedulaPanel";
 import AccountRecordCard from "@/components/records/AccountRecordCard";
 import { fetchAccountsList, updateAccount, deleteAccount } from "@/lib/api";
 import type { AccountRecord } from "@/types";
@@ -47,6 +48,7 @@ export default function AccountsPage() {
         </button>
       </div>
 
+      <QuedulaPanel records={records} reload={load} />
       {!loading && records.length === 0 && (
         <div className="flex flex-1 items-center justify-center">
           <p className="text-slate-500 text-sm">No accounts yet.</p>
@@ -64,7 +66,7 @@ export default function AccountsPage() {
       )}
 
       <div className="flex flex-col gap-3">
-        {records.map((r) => (
+        {records.filter((r) => r.platform !== "tiktok").map((r) => (
           <AccountRecordCard
             key={r.id}
             record={r}

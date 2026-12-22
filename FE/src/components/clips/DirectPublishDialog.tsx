@@ -7,7 +7,6 @@ import {
   fetchPublicationHistory,
   fetchPublicationOptions,
   publishClipDirect,
-  reconcileTikTokPublication,
   actPublication,
   verifyPublicationMedia,
 } from "@/lib/api";
@@ -683,11 +682,10 @@ function PublicationRow({ publication: p, onChanged }: { publication: Publicatio
   // final send. The retry endpoint still checks the durable final-send fence.
   const preflightFailed = state === "needs_attention" && p.error_code === "upload_preflight_failed";
   const [busy, setBusy] = useState(false);
-  async function act(action: "reconcile" | "retry" | "publish-now") {
+  async function act(action: "retry" | "publish-now") {
     setBusy(true); setError("");
     try {
-      if (action === "reconcile") await reconcileTikTokPublication(p.id, p.version);
-      else await actPublication(p.id, action, p.version);
+      await actPublication(p.id, action, p.version);
       onChanged();
     } catch (e) { setError(message(e)); }
     finally { setBusy(false); }
@@ -731,9 +729,6 @@ function PublicationRow({ publication: p, onChanged }: { publication: Publicatio
       {p.error && <p className="text-xs text-red-300">{p.error}</p>}
       <div className="flex flex-wrap gap-3 text-xs">
         <span className="text-slate-500">Публикация #{p.id}</span>
-        {p.platform === "tiktok" && state === "needs_attention" && !preflightFailed && (
-          <button className="text-indigo-300 underline" disabled={busy} onClick={() => void act("reconcile")}>Сверить результат без новой загрузки</button>
-        )}
         {(["failed", "blocked"].includes(state) || preflightFailed) && (
           <button className="text-indigo-300 underline" disabled={busy} onClick={() => void act(preflightFailed || p.started_at ? "retry" : "publish-now")}>Повторить существующую публикацию</button>
         )}

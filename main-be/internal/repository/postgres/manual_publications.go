@@ -198,7 +198,7 @@ func (s *Store) CreateManualPublication(ctx context.Context, clip string, u doma
 	if platform != u.Platform {
 		return out, fmt.Errorf("%w: Аккаунт относится к другой платформе", domain.ErrInvalid)
 	}
-	if connection != "connected" || remote == "" || ref.Bucket == "" || ref.Object == "" || (platform == "tiktok" && (session <= 0 || ref.Bucket != "tiktok-sessions")) {
+	if connection != "connected" || remote == "" || ref.Bucket == "" || ref.Object == "" || (platform == "tiktok" && (session <= 0 || ref.Bucket != "quedula")) {
 		return out, fmt.Errorf("%w: Аккаунт нужно подключить и подтвердить перед публикацией", domain.ErrConflict)
 	}
 	if platform == "tiktok" && (!validMediaSHA(media.sha) || media.size <= 0) {

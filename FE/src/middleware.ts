@@ -24,7 +24,7 @@ export async function middleware(request: NextRequest) {
     if (fresh) next.cookies.set(SESSION_COOKIE, fresh, sessionCookieOptions(ltid));
     return next;
   }
-  if (access === "operator" || access === "service" || access === "oauth_callback" || access === "pairing_payload") return NextResponse.next();
+  if (access === "operator" || access === "service" || access === "oauth_callback") return NextResponse.next();
   const isAPI = request.nextUrl.pathname.startsWith("/api/");
   // Signed-out browser navigation goes straight to ltID instead of showing an error page.
   if (access === "authenticate" && credentials.mode === "ltid" && ltid && !isAPI && (request.method === "GET" || request.method === "HEAD")) {

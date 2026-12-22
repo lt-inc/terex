@@ -12,7 +12,6 @@ import {
   confirmAccount,
 } from "@/lib/api";
 import type { AccountRecord, OutData } from "@/types";
-import TikTokConnectionPanel from "./TikTokConnectionPanel";
 import TelegramConnectionPanel from "./TelegramConnectionPanel";
 
 interface AccountRecordCardProps {
@@ -25,7 +24,6 @@ interface AccountRecordCardProps {
 
 const PLATFORMS = [
   { value: "youtube", label: "YouTube" },
-  { value: "tiktok", label: "TikTok" },
   { value: "instagram", label: "Instagram" },
   { value: "telegram", label: "Telegram" },
 ];
@@ -416,8 +414,6 @@ export default function AccountRecordCard({
                     </button>
                   )}
                 </div>
-              ) : record.platform === "tiktok" ? (
-                <TikTokConnectionPanel account={record} onUpdated={onUpdated} />
               ) : record.platform === "telegram" ? (
                 <TelegramConnectionPanel account={record} onUpdated={onUpdated} />
               ) : (

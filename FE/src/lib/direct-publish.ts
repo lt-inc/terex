@@ -113,7 +113,7 @@ export function accountReadiness(account: AccountRecord): {
   if (account.connection_state !== "connected")
     return { ready: false, reason: "аккаунт не подключён" };
   if (account.platform === "tiktok" && !((account.session_version ?? 0) > 0))
-    return { ready: false, reason: "нужно заново войти в TikTok" };
+    return { ready: false, reason: "проверьте доступ к каналу через Quedula" };
   return { ready: true, reason: "" };
 }
 

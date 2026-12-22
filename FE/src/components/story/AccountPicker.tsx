@@ -23,7 +23,7 @@ export default function AccountPicker({ accounts, selected, onChange, disabled }
           <legend className="px-1 text-xs uppercase tracking-wide text-slate-400">{PLATFORM[p] ?? p}</legend>
           <div className="flex flex-col gap-1.5">
             {accounts.filter((a) => a.platform === p).map((a) => {
-              const reason = disabled?.(a);
+              const reason = disabled?.(a) || (p === "tiktok" && a.connection_state !== "connected" && !selected.includes(a.id) ? "Проверьте ключ Quedula" : undefined);
               const connected = !a.connection_state || a.connection_state === "connected";
               return (
                 <label key={a.id} className={`flex items-center gap-2 text-sm ${reason ? "text-slate-500" : "text-slate-200"}`} title={reason}>

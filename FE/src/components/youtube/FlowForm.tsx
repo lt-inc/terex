@@ -47,9 +47,9 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
   }, [initial]);
   useEffect(() => {
     void fetchAccountsList()
-      .then((list) => setAccounts((list ?? []).filter((a) => a.platform === "youtube" || a.platform === "telegram")))
+      .then((list) => setAccounts((list ?? []).filter((a) => a.platform === "youtube" || a.platform === "tiktok" || a.platform === "telegram")))
       .catch((e) => setError(msg(e)));
-    // Telegram destinations are the channels of "Telegram-каналы"; without news-collector only YouTube is offered.
+    // Telegram destinations are the channels of "Telegram-каналы"; YouTube and TikTok accounts are loaded independently.
     void fetchNewsChannels()
       .then((list) => setChannels(list ?? []))
       .catch(() => setChannels([]));
@@ -76,7 +76,7 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
     const parsed = validateSlots(slots);
     if (!draft.name.trim()) return setError("Укажите название потока.");
     const target = destinations.find((o) => o.value === destination);
-    if (!target) return setError("Выберите канал (YouTube или Telegram), на который заливаем.");
+    if (!target) return setError("Выберите канал (YouTube, TikTok или Telegram), на который заливаем.");
     if (parsed.error) return setError(parsed.error);
     if (cfg.watermark?.mode === "manual" && !cfg.watermark.regions?.length) return setError("Выделите хотя бы одну область блюра или переключите блюр на автоопределение.");
     setError("");
@@ -95,7 +95,7 @@ export default function FlowForm({ initial, onSave, saving }: { initial?: FlowDr
         <Field label="Название">
           <input className={input} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} maxLength={80} />
         </Field>
-        <Field label="Заливаем на канал" hint="YouTube-канал или Telegram-канал из вкладки «Новости → Telegram-каналы». Лимит публикаций в день считается для каждого канала отдельно; у YouTube-канала он общий с Twitch-потоками.">
+        <Field label="Заливаем на канал" hint="Канал YouTube, TikTok через Quedula или Telegram-канал из вкладки «Новости → Telegram-каналы». Лимит публикаций в день считается для каждого канала отдельно; у YouTube-канала он общий с Twitch-потоками.">
           <select className={input} value={destination} onChange={(e) => setDestination(e.target.value)}>
             <option value="">— выберите —</option>
             {destinations.map((o) => (
