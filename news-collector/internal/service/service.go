@@ -42,7 +42,7 @@ func DefaultConfig() Config {
 		CoveredThreshold:   0.85,
 		DupSimHashDistance: 3,
 		DupEmbedding:       0.97,
-		ArticleRetention:   14 * 24 * time.Hour,
+		ArticleRetention:   7 * 24 * time.Hour,
 		MaxArticleAge:      72 * time.Hour,
 		MaxExtractPerTick:  30,
 		EmbedBatch:         32,
@@ -111,6 +111,7 @@ func (s *Service) stockReady() bool {
 
 // Run drives the pipeline until the context is cancelled.
 func (s *Service) Run(ctx context.Context) {
+	go s.runRetention(ctx)
 	s.tick(ctx)
 	t := time.NewTicker(s.cfg.TickInterval)
 	defer t.Stop()
@@ -205,16 +206,41 @@ func (s *Service) pipeline(ctx context.Context) error {
 	return nil
 }
 
+// Run independently of fetching, AI availability and publication. Commit short
+// batches, including during startup recovery after prolonged downtime.
+func (s *Service) runRetention(ctx context.Context) {
+	for ctx.Err() == nil {
+		cutoff := s.now().Add(-s.cfg.ArticleRetention)
+		delay := time.Hour
+		for ctx.Err() == nil {
+			n, err := s.store.DeleteOldArticles(ctx, cutoff)
+			if err != nil {
+				s.log.Warn("article cleanup failed", "err", err)
+				delay = time.Minute
+				break
+			}
+			if n == 0 {
+				break
+			}
+			s.log.Info("old articles deleted", "count", n)
+			if !sleepCtx(ctx, 100*time.Millisecond) {
+				return
+			}
+		}
+		if err := s.store.PruneAnalytics(ctx); err != nil {
+			s.log.Warn("analytics cleanup failed", "err", err)
+		}
+		if !sleepCtx(ctx, delay) {
+			return
+		}
+	}
+}
+
 func (s *Service) housekeeping(ctx context.Context) {
 	if s.now().Sub(s.lastHousekeeping) < time.Hour {
 		return
 	}
 	s.lastHousekeeping = s.now()
-	if n, err := s.store.DeleteOldArticles(ctx, s.now().Add(-s.cfg.ArticleRetention)); err != nil {
-		s.log.Warn("article cleanup failed", "err", err)
-	} else if n > 0 {
-		s.log.Info("old articles deleted", "count", n)
-	}
 	if err := s.store.CleanupLLMUsage(ctx, s.now().Add(-llmUsageRetention)); err != nil {
 		s.log.Warn("llm usage cleanup failed", "err", err)
 	}

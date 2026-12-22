@@ -119,7 +119,7 @@ func (s *Store) SiteCandidates(ctx context.Context, flowID int64, since time.Tim
 func (s *Store) SiteSourceCount(ctx context.Context, clusterIDs []int64) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx, `SELECT count(DISTINCT COALESCE(NULLIF(a.publisher,''), 'src:' || a.source_id::text))
- FROM news_collector.flow_articles fa JOIN news_collector.articles a ON a.id=fa.article_id WHERE fa.cluster_id = ANY($1)`, clusterIDs).Scan(&n)
+ FROM news_collector.flow_articles fa JOIN news_collector.articles a ON a.id=fa.article_id WHERE fa.cluster_id = ANY($1) AND a.published_at>now()-interval '168 hours'`, clusterIDs).Scan(&n)
 	return n, err
 }
 
@@ -127,7 +127,7 @@ func (s *Store) SiteSourceCount(ctx context.Context, clusterIDs []int64) (int, e
 func (s *Store) SiteClusterArticles(ctx context.Context, clusterIDs []int64, limit int) ([]domain.Article, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+articleCols+`, src.name FROM news_collector.flow_articles fa
  JOIN news_collector.articles a ON a.id=fa.article_id JOIN news_collector.sources src ON src.id=a.source_id
- WHERE fa.cluster_id = ANY($1) ORDER BY length(a.text) DESC, a.published_at LIMIT $2`, clusterIDs, limit)
+ WHERE fa.cluster_id = ANY($1) AND a.published_at>now()-interval '168 hours' ORDER BY length(a.text) DESC, a.published_at LIMIT $2`, clusterIDs, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -60,6 +60,7 @@ type botInfo struct{ token, username string }
 type adBots struct {
 	mu       sync.Mutex
 	workers  map[int64]*botWorker
+	owners   map[int64]int64
 	channels map[string]int64 // "@name" (lower case) or numeric chat id -> channel id
 }
 
@@ -79,7 +80,7 @@ func (s *Service) RunAdTracker(ctx context.Context) {
 }
 
 func (s *Service) syncAdBots(ctx context.Context, bots *adBots) {
-	if s.sealer == nil {
+	if s.sealer == nil && s.defaultBot == "" {
 		return
 	}
 	chs, err := s.store.Channels(ctx)
@@ -89,6 +90,7 @@ func (s *Service) syncAdBots(ctx context.Context, bots *adBots) {
 	}
 	tokens := map[int64]botInfo{}
 	refs := map[string]int64{}
+	owners := map[int64]int64{}
 	for _, ch := range chs {
 		refs[strings.ToLower(ch.ChatID)] = ch.ID
 		token, err := s.channelToken(ch)
@@ -99,6 +101,7 @@ func (s *Service) syncAdBots(ctx context.Context, bots *adBots) {
 		if err != nil || id == 0 {
 			continue
 		}
+		owners[ch.ID] = id
 		if _, ok := tokens[id]; !ok {
 			tokens[id] = botInfo{token: token, username: ch.BotUsername}
 		}
@@ -106,6 +109,7 @@ func (s *Service) syncAdBots(ctx context.Context, bots *adBots) {
 	bots.mu.Lock()
 	defer bots.mu.Unlock()
 	bots.channels = refs
+	bots.owners = owners
 	for id, w := range bots.workers {
 		if tokens[id].token != w.token { // bot removed or its token replaced
 			w.cancel()
@@ -122,16 +126,16 @@ func (s *Service) syncAdBots(ctx context.Context, bots *adBots) {
 	}
 }
 
-func (b *adBots) channelOf(chat telegram.UpdateChat) (int64, bool) {
+func (b *adBots) channelOf(chat telegram.UpdateChat) (int64, int64, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if chat.Username != "" {
 		if id, ok := b.channels["@"+strings.ToLower(chat.Username)]; ok {
-			return id, true
+			return id, b.owners[id], true
 		}
 	}
 	id, ok := b.channels[strconv.FormatInt(chat.ID, 10)]
-	return id, ok
+	return id, b.owners[id], ok
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) bool {
@@ -212,7 +216,14 @@ func (s *Service) handleUpdate(ctx context.Context, bots *adBots, botID int64, u
 		m := u.ChatMember
 		at := time.Unix(m.Date, 0)
 		user := m.NewChatMember.User.ID
-		switch classifyMemberUpdate(*m) {
+		change := classifyMemberUpdate(*m)
+		ch, owner, known := bots.channelOf(m.Chat)
+		if known && owner == botID && change != memberNone && !m.NewChatMember.User.IsBot {
+			if err := s.store.RecordMovement(ctx, ch, botID, u.UpdateID, at, change == memberJoined, strconv.FormatInt(m.Chat.ID, 10), "@"+m.Chat.Username); err != nil {
+				return err
+			}
+		}
+		switch change {
 		case memberJoined:
 			if m.InviteLink == nil || m.InviteLink.InviteLink == "" {
 				return nil
@@ -223,8 +234,7 @@ func (s *Service) handleUpdate(ctx context.Context, bots *adBots, botID int64, u
 			}
 			return err
 		case memberLeft:
-			ch, ok := bots.channelOf(m.Chat)
-			if !ok {
+			if !known {
 				return nil
 			}
 			_, err := s.store.RecordAdLeave(ctx, ch, user, at)

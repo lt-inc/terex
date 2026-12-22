@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS news_collector.flow_articles(
  article_id bigint NOT NULL REFERENCES news_collector.articles(id) ON DELETE CASCADE,
  cluster_id bigint REFERENCES news_collector.clusters(id) ON DELETE CASCADE, relevance real NOT NULL DEFAULT 0,
  PRIMARY KEY(flow_id, article_id));
+CREATE INDEX IF NOT EXISTS news_flow_articles_article ON news_collector.flow_articles(article_id);
 CREATE INDEX IF NOT EXISTS news_flow_articles_cluster ON news_collector.flow_articles(cluster_id);
 CREATE TABLE IF NOT EXISTS news_collector.posts(
  id bigserial PRIMARY KEY, flow_id bigint NOT NULL REFERENCES news_collector.flows(id) ON DELETE CASCADE,
@@ -118,7 +119,7 @@ ALTER TABLE news_collector.posts
  ADD COLUMN IF NOT EXISTS image_credit text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS image_credit_url text NOT NULL DEFAULT '',
  ADD COLUMN IF NOT EXISTS image_query text NOT NULL DEFAULT '';
-` + siteMigration + llmMigration + adsMigration + broadcastMigration + discoveryMigration + broadcastJoinMigration + catalogMigration + campaignMigration
+` + siteMigration + llmMigration + adsMigration + broadcastMigration + discoveryMigration + broadcastJoinMigration + catalogMigration + campaignMigration + analyticsMigration
 
 func (s *Store) Migrate(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)
@@ -323,8 +324,15 @@ func (s *Store) articles(ctx context.Context, q string, args ...any) ([]domain.A
 	return out, rows.Err()
 }
 
+// The same predicate drives both work queues and their monitoring. Retained
+// articles may become eligible again when a flow is enabled or its window grows.
+const inWindow = `a.published_at > now() - interval '168 hours' AND EXISTS (
+ SELECT 1 FROM news_collector.flow_sources fs JOIN news_collector.flows f ON f.id=fs.flow_id
+ WHERE fs.source_id=a.source_id AND f.enabled
+ AND a.published_at > now() - make_interval(hours=>f.window_hours))`
+
 func (s *Store) ArticlesByStatus(ctx context.Context, status string, limit int) ([]domain.Article, error) {
-	return s.articles(ctx, `SELECT `+articleCols+` FROM news_collector.articles a WHERE a.status=$1 ORDER BY a.id LIMIT $2`, status, limit)
+	return s.articles(ctx, `SELECT `+articleCols+` FROM news_collector.articles a WHERE a.status=$1 AND `+inWindow+` ORDER BY a.published_at DESC,a.id DESC LIMIT $2`, status, limit)
 }
 
 // SetExtracted stores the page text; a picture found on the page fills in only when the feed had none.
@@ -396,10 +404,10 @@ func (s *Store) RecentEmbeddings(ctx context.Context, since time.Time) ([]Vec, e
 }
 
 func (s *Store) RecentArticles(ctx context.Context, flowID int64, limit int) ([]domain.Article, error) {
-	q := `SELECT ` + articleCols + `, src.name FROM news_collector.articles a JOIN news_collector.sources src ON src.id=a.source_id`
+	q := `SELECT ` + articleCols + `, src.name FROM news_collector.articles a JOIN news_collector.sources src ON src.id=a.source_id WHERE a.published_at>now()-interval '168 hours'`
 	args := []any{}
 	if flowID > 0 {
-		q += ` WHERE a.source_id IN (SELECT source_id FROM news_collector.flow_sources WHERE flow_id=$1)`
+		q += ` AND a.source_id IN (SELECT source_id FROM news_collector.flow_sources WHERE flow_id=$1)`
 		args = append(args, flowID)
 	}
 	q += fmt.Sprintf(` ORDER BY a.published_at DESC LIMIT %d`, limit)
@@ -423,7 +431,8 @@ func (s *Store) RecentArticles(ctx context.Context, flowID int64, limit int) ([]
 }
 
 func (s *Store) DeleteOldArticles(ctx context.Context, before time.Time) (int64, error) {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM news_collector.articles WHERE published_at < $1`, before)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM news_collector.articles WHERE id IN (
+ SELECT id FROM news_collector.articles WHERE published_at <= $1 ORDER BY published_at LIMIT 1000)`, before)
 	return tag.RowsAffected(), err
 }
 
@@ -634,7 +643,7 @@ func (s *Store) SetFlowResult(ctx context.Context, id int64, generated bool, las
 // UnassignedArticles are ready articles of the flow's sources that the flow has not evaluated yet.
 func (s *Store) UnassignedArticles(ctx context.Context, flowID int64, since time.Time, limit int) ([]domain.Article, error) {
 	return s.articles(ctx, `SELECT `+articleCols+` FROM news_collector.articles a
- WHERE a.status='ready' AND a.published_at >= $2
+ WHERE a.status='ready' AND a.published_at >= $2 AND a.published_at>now()-interval '168 hours'
    AND a.source_id IN (SELECT source_id FROM news_collector.flow_sources WHERE flow_id=$1)
    AND NOT EXISTS (SELECT 1 FROM news_collector.flow_articles fa WHERE fa.flow_id=$1 AND fa.article_id=a.id)
  ORDER BY a.published_at LIMIT $3`, flowID, since, limit)
@@ -657,7 +666,7 @@ func (s *Store) RecentUsedClusters(ctx context.Context, flowID int64, since time
 
 func (s *Store) clusters(ctx context.Context, where string, args ...any) ([]domain.Cluster, error) {
 	rows, err := s.pool.Query(ctx, `SELECT k.id, k.flow_id, k.title, k.status, k.centroid, k.relevance, k.first_at, k.last_at,
- (SELECT count(DISTINCT COALESCE(NULLIF(a.publisher,''), 'src:' || a.source_id::text)) FROM news_collector.flow_articles fa JOIN news_collector.articles a ON a.id=fa.article_id WHERE fa.cluster_id=k.id),
+ (SELECT count(DISTINCT COALESCE(NULLIF(a.publisher,''), 'src:' || a.source_id::text)) FROM news_collector.flow_articles fa JOIN news_collector.articles a ON a.id=fa.article_id WHERE fa.cluster_id=k.id AND a.published_at>now()-interval '168 hours'),
  (SELECT count(*) FROM news_collector.flow_articles fa WHERE fa.cluster_id=k.id)
  FROM news_collector.clusters k `+where+` ORDER BY k.last_at DESC`, args...)
 	if err != nil {
@@ -730,7 +739,7 @@ func (s *Store) SetClusterStatus(ctx context.Context, id int64, status string) e
 func (s *Store) ClusterArticles(ctx context.Context, clusterID int64, limit int) ([]domain.Article, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+articleCols+`, src.name FROM news_collector.flow_articles fa
  JOIN news_collector.articles a ON a.id=fa.article_id JOIN news_collector.sources src ON src.id=a.source_id
- WHERE fa.cluster_id=$1 ORDER BY length(a.text) DESC, a.published_at LIMIT $2`, clusterID, limit)
+ WHERE fa.cluster_id=$1 AND a.published_at>now()-interval '168 hours' ORDER BY length(a.text) DESC, a.published_at LIMIT $2`, clusterID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -933,7 +942,7 @@ func (s *Store) Counters(ctx context.Context, st *domain.Status) error {
  (SELECT count(*) FROM news_collector.flows), (SELECT count(*) FROM news_collector.flows WHERE enabled),
  (SELECT count(*) FROM news_collector.sources), (SELECT count(*) FROM news_collector.channels),
  (SELECT count(*) FROM news_collector.articles WHERE fetched_at >= now() - interval '24 hours'),
- (SELECT count(*) FROM news_collector.articles WHERE status='extracted'),
+ (SELECT count(*) FROM news_collector.articles a WHERE status='extracted' AND `+inWindow+`),
  (SELECT count(*) FROM news_collector.posts WHERE status='pending'),
  (SELECT max(last_fetched_at) FROM news_collector.sources)`).
 		Scan(&st.Flows, &st.EnabledFlows, &st.Sources, &st.Channels, &st.Articles24h, &st.Unembedded, &st.PendingPosts, &st.LastFetchAt)
@@ -963,7 +972,7 @@ func (s *Store) MetricsSnapshot(ctx context.Context) (metrics.Snapshot, error) {
 	}
 	for query, into := range map[string]map[string]int{
 		`SELECT status, count(*) FROM news_collector.posts GROUP BY status`:                                                                                snap.PostsByStatus,
-		`SELECT status, count(*) FROM news_collector.articles GROUP BY status`:                                                                             snap.ArticlesByStatus,
+		`SELECT status, count(*) FROM news_collector.articles a WHERE status NOT IN ('new','extracted') OR (` + inWindow + `) GROUP BY status`:             snap.ArticlesByStatus,
 		`SELECT status, count(*) FROM news_collector.channels GROUP BY status`:                                                                             snap.ChannelsByStatus,
 		`SELECT CASE WHEN NOT enabled THEN 'disabled' WHEN last_error <> '' THEN 'failing' ELSE 'ok' END, count(*) FROM news_collector.sources GROUP BY 1`: snap.SourcesByState,
 	} {
@@ -976,7 +985,7 @@ func (s *Store) MetricsSnapshot(ctx context.Context) (metrics.Snapshot, error) {
 	}
 	if err := s.pool.QueryRow(ctx, `SELECT
  COALESCE((SELECT EXTRACT(EPOCH FROM now() - min(created_at)) FROM news_collector.posts WHERE status='pending'), 0)::float8,
- COALESCE((SELECT EXTRACT(EPOCH FROM now() - min(fetched_at)) FROM news_collector.articles WHERE status='extracted'), 0)::float8`).
+ COALESCE((SELECT EXTRACT(EPOCH FROM now() - min(fetched_at)) FROM news_collector.articles a WHERE status='extracted' AND `+inWindow+`), 0)::float8`).
 		Scan(&snap.OldestPendingAge, &snap.OldestUnembeddedAge); err != nil {
 		return snap, err
 	}

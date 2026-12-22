@@ -10,6 +10,7 @@ import type {
   NewsAdTemplate,
   NewsArticle,
   NewsChannel,
+  ChannelStats,
   NewsFeedPreview,
   NewsImageCandidate,
   NewsImageEdit,
@@ -38,6 +39,8 @@ export const deleteNewsSource = (id: number) => request<{ ok: boolean }>(`${base
 export const testNewsSource = (source: Partial<NewsSource>) => request<NewsFeedPreview>(`${base}/sources/test`, json("POST", source));
 export const fetchNewsSourceNow = (id: number) => request<{ new_articles: number }>(`${base}/sources/${id}/fetch`, json("POST", {}));
 
+export const fetchChannelStats = (days: number, signal?: AbortSignal) =>
+  request<ChannelStats[]>(`${base}/channel-stats?days=${days}`, { signal });
 export const fetchNewsChannels = (signal?: AbortSignal) => request<NewsChannel[]>(`${base}/channels`, { signal });
 export const createNewsChannel = (input: { title: string; chat_id: string; bot_token?: string }) =>
   request<NewsChannel>(`${base}/channels`, json("POST", input));

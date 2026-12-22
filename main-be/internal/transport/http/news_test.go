@@ -32,7 +32,7 @@ func TestNewsProxyRoutes(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{}`)) }))
 	defer remote.Close()
 	p := &NewsProxy{URL: remote.URL, Token: "t"}
-	for _, ok := range []string{"status", "articles", "sources", "sources/test", "sources/12", "sources/12/fetch", "channels", "channels/3/verify", "channels/3/test",
+	for _, ok := range []string{"status", "channel-stats?days=7", "articles", "sources", "sources/test", "sources/12", "sources/12/fetch", "channels", "channels/3/verify", "channels/3/test",
 		"flows", "flows/9", "flows/9/generate", "flows/9/stories", "posts", "posts/5", "posts/5/approve", "posts/5/reject", "posts/5/preview", "posts/5/images",
 		"ads", "ads/4", "ads/4/send", "ads/4/archive", "ads/4/restore", "ads/4/revoke", "ads/templates", "ads/templates/2", "ads/images", "ads/images/8",
 		"ads/channels/3/news", "ads/recipients", "ads/preview", "ads/teasers",

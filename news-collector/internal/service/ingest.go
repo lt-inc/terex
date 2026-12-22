@@ -40,6 +40,9 @@ func (s *Service) fetchSource(ctx context.Context, src domain.Source) (int, erro
 		if published.IsZero() {
 			published = s.now()
 		}
+		if published.After(s.now()) {
+			published = s.now()
+		}
 		if published.Before(cutoff) {
 			continue
 		}

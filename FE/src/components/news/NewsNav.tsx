@@ -10,6 +10,7 @@ const LINKS = [
   ["/admin/news/ads", "Реклама"],
   ["/admin/news/sources", "Источники"],
   ["/admin/news/channels", "Telegram-каналы"],
+  ["/admin/news/analytics", "Статистика каналов"],
 ] as const;
 
 export default function NewsNav() {
