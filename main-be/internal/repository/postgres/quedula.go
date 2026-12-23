@@ -100,3 +100,15 @@ func (s *Store) SyncQuedula(ctx context.Context, p domain.QuedulaProfile, secret
 	}
 	return tx.Commit(ctx)
 }
+
+func (s *Store) SetQuedulaVisibility(ctx context.Context, owner string, id int64, visibility string) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE accounts SET quedula_visibility=$3 WHERE id=$2 AND quedula_owner=$1 AND platform='tiktok'
+ AND EXISTS(SELECT 1 FROM quedula_connections WHERE owner_id=$1 AND sealed_key IS NOT NULL)`, owner, id, visibility)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrNotFound
+	}
+	return nil
+}

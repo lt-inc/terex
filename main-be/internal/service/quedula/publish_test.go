@@ -13,12 +13,19 @@ import (
 type lostReply struct {
 	Repository
 	w.Coordinator
+	w.Gateway
 	p      w.PublicationWork
 	secret []byte
 }
 
 func (f *lostReply) QuedulaKey(context.Context, int64, int64, string) (string, []byte, error) {
 	return "owner", f.secret, nil
+}
+func (f *lostReply) VerifyPublicationMedia(_ context.Context, q *w.VerifyPublicationMediaRequest) (*w.MediaDigest, error) {
+	if q.Media.Object != "whole.mp4" {
+		return nil, fmt.Errorf("wrong media")
+	}
+	return &w.MediaDigest{SHA256: strings.Repeat("a", 64), SizeBytes: 123}, nil
 }
 func (f *lostReply) PresignGet(context.Context, string, string) (string, error) {
 	return "https://media.example.test/v", nil
@@ -40,7 +47,7 @@ func (f *lostReply) Complete(_ context.Context, r *w.CompleteRequest) (*w.Result
 
 func TestLostScheduleReplyOnlyLooksUp(t *testing.T) {
 	const id = "429a3587-ddae-4a14-87bb-a0f6da9811a5"
-	f := &lostReply{p: w.PublicationWork{Provider: "tiktok", CredentialRef: w.ObjectRef{Bucket: "quedula", Object: id}, RemoteAccountID: id, Visibility: "private", MediaSHA256: strings.Repeat("a", 64), MediaSizeBytes: 123}}
+	f := &lostReply{p: w.PublicationWork{Provider: "tiktok", CredentialRef: w.ObjectRef{Bucket: "quedula", Object: id}, RemoteAccountID: id, Visibility: "private", Media: w.ObjectRef{Bucket: "clips", Object: "whole.mp4"}}}
 	var submitted, imported int
 	var idem string
 	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
@@ -66,7 +73,7 @@ func TestLostScheduleReplyOnlyLooksUp(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	s := New(f, f, nil, server.URL, "test-secret")
+	s := New(f, f, nil, f, server.URL, "test-secret")
 	s.gpu = f
 	f.secret = s.vault.Seal(nil, nil, []byte("test"), []byte("owner"))
 	s.publish(t.Context(), w.Command{})

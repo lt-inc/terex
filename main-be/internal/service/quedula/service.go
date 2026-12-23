@@ -22,15 +22,17 @@ import (
 )
 
 type Repository interface {
+	SetQuedulaVisibility(context.Context, string, int64, string) error
 	QuedulaConnections(context.Context) ([]domain.QuedulaConnection, error)
 	SyncQuedula(context.Context, domain.QuedulaProfile, []byte, []byte, string) error
 	QuedulaKey(context.Context, int64, int64, string) (string, []byte, error)
 }
 
 type Service struct {
-	repo Repository
-	flow w.Coordinator
-	gpu  interface {
+	repo    Repository
+	flow    w.Coordinator
+	gateway w.Gateway
+	gpu     interface {
 		PresignGet(context.Context, string, string) (string, error)
 	}
 	vault  cipher.AEAD
@@ -39,7 +41,7 @@ type Service struct {
 	jobs   chan w.Command
 }
 
-func New(repo Repository, flow w.Coordinator, gpu domain.Gpu, url, secret string) *Service {
+func New(repo Repository, flow w.Coordinator, gpu domain.Gpu, gateway w.Gateway, url, secret string) *Service {
 	if secret == "" || url == "" {
 		return nil
 	}
@@ -52,7 +54,7 @@ func New(repo Repository, flow w.Coordinator, gpu domain.Gpu, url, secret string
 	if err != nil {
 		panic(err)
 	}
-	return &Service{repo: repo, flow: flow, gpu: gpu, vault: vault, url: strings.TrimRight(url, "/") + "/internal/terex",
+	return &Service{repo: repo, flow: flow, gpu: gpu, gateway: gateway, vault: vault, url: strings.TrimRight(url, "/") + "/internal/terex",
 		client: http.Client{Timeout: 12 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 		jobs:   make(chan w.Command, 4)}
 }
@@ -193,4 +195,11 @@ func (s *Service) Run(ctx context.Context) {
 		case <-ticker.C:
 		}
 	}
+}
+
+func (s *Service) SetVisibility(ctx context.Context, owner string, id int64, visibility string) error {
+	if _, err := uuid.Parse(owner); err != nil || id <= 0 || (visibility != "private" && visibility != "public") {
+		return domain.ErrInvalid
+	}
+	return s.repo.SetQuedulaVisibility(ctx, owner, id, visibility)
 }

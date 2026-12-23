@@ -29,18 +29,18 @@ export default function QuedulaPanel({ records, reload }: {
     return () => controller.abort();
   }, [records]);
 
-  async function change(suffix: string, method: "POST" | "DELETE", key?: string) {
+  async function change(suffix: string, method: "POST" | "DELETE" | "PUT", data?: { key: string } | { account_id: number; visibility: string }) {
     setBusy(true);
     setError("");
     try {
       const updated = await request<Connection[]>(path + suffix, {
         method, headers: { "Content-Type": "application/json" },
-        body: key ? JSON.stringify({ key }) : undefined,
+        body: data ? JSON.stringify(data) : undefined,
       });
       setOwners(updated);
       await reload();
     } catch {
-      setError(key ? "Не удалось подключиться. Проверьте ключ и доступ к API Quedula." : "Не удалось обновить подключение. Повторите позже.");
+      setError(data && "key" in data ? "Не удалось подключиться. Проверьте ключ и доступ к API Quedula." : "Не удалось обновить подключение. Повторите позже.");
     } finally { setBusy(false); }
   }
 
@@ -56,7 +56,7 @@ export default function QuedulaPanel({ records, reload }: {
         const field = e.currentTarget.elements.namedItem("apiKey") as HTMLInputElement;
         const key = field.value.trim();
         field.value = "";
-        if (key) void change("", "POST", key);
+        if (key) void change("", "POST", { key });
       }}>
         <input aria-label="API-ключ Quedula" name="apiKey" type="password" autoComplete="off" placeholder="API-ключ Quedula · qdl_…" required disabled={busy}
           className="min-w-0 flex-auto rounded-lg border border-slate-600 bg-slate-900 px-3 py-2 text-sm" />
@@ -80,10 +80,28 @@ export default function QuedulaPanel({ records, reload }: {
             </div>
             {issue && <p className="mt-2 text-sm text-amber-300">{issue === "key" ? "Проверьте доступ к API и замените ключ." : "Quedula временно недоступна. Показаны последние данные."}</p>}
             {!issue && !count && <p className="mt-2 text-sm text-slate-400">Нет доступных TikTok-каналов. Проверьте разрешения ключа.</p>}
+            {count > 0 && <p className="mt-3 text-xs text-slate-400">
+              Видимость для новых публикаций из YouTube-потоков, Stories и массовой загрузки.
+              Выбор в редакторе, Twitch или при ручной публикации имеет приоритет.
+            </p>}
             <ul className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-3">
-              {channels.map((a) => <li key={a.id} className="flex min-w-0 items-center justify-between gap-2 rounded-lg bg-slate-900/70 p-3 text-sm">
+              {channels.map((a) => <li key={a.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg bg-slate-900/70 p-3 text-sm">
                 <span className="truncate" title={a.name}>{a.remote_account_name || a.name}</span>
                 {a.connection_state === "connected" ? <span className="text-xs text-emerald-300">Подключён</span> : <span className="text-xs text-amber-300">Недоступен</span>}
+                {a.connection_state === "connected" && <label className="col-span-2 flex items-center justify-between gap-2 text-xs text-slate-400">
+                  По умолчанию
+                  <select className="rounded border border-slate-600 bg-slate-800 px-2 py-1 text-slate-100"
+                    aria-label={"Видимость для " + a.name}
+                    value={a.quedula_visibility || "private"} disabled={busy}
+                    onChange={(e) => {
+                      const visibility = e.currentTarget.value;
+                      if (visibility === "public" && !window.confirm("Публиковать новые видео для " + (a.remote_account_name || a.name) + " публично, если видимость не указана?")) return;
+                      void change("/" + owner_id + "/visibility", "PUT", { account_id: a.id, visibility });
+                    }}>
+                    <option value="private">Только я</option>
+                    <option value="public">Публично</option>
+                  </select>
+                </label>}
               </li>)}
             </ul>
           </article>

@@ -124,7 +124,21 @@ func (s *Service) publish(parent context.Context, cmd w.Command) {
 	}
 	if cp.RemoteID == "" {
 		privacy := map[string]string{"public": "PUBLIC_TO_EVERYONE", "private": "SELF_ONLY"}[p.Visibility]
-		if privacy == "" || p.MediaSHA256 == "" || p.MediaSizeBytes <= 0 {
+		// Whole-video jobs (YouTube sources, Stories and batch uploads) skip
+		// renderworker. Verify the exact leased object before giving Quedula its URL.
+		if privacy != "" && (p.MediaSHA256 == "" || p.MediaSizeBytes <= 0) && s.gateway != nil {
+			proof, e := s.gateway.VerifyPublicationMedia(ctx, &w.VerifyPublicationMediaRequest{Media: p.Media})
+			if e != nil || proof == nil {
+				fail("retry_wait", "media_verification", "Не удалось проверить файл перед отправкой в Quedula", true)
+				return
+			}
+			if (p.MediaSHA256 != "" && proof.SHA256 != p.MediaSHA256) || (p.MediaSizeBytes > 0 && proof.SizeBytes != p.MediaSizeBytes) {
+				fail("blocked", "media_changed", "Файл отличается от утверждённой версии", false)
+				return
+			}
+			p.MediaSHA256, p.MediaSizeBytes = proof.SHA256, proof.SizeBytes
+		}
+		if privacy == "" || len(p.MediaSHA256) != 64 || p.MediaSizeBytes <= 0 {
 			fail("blocked", "quedula_invalid", "Проверьте видимость и контрольную сумму ролика", false)
 			return
 		}
