@@ -32,11 +32,14 @@ export default function AccountTargets({
       </p>
       {accounts.length === 0 && (
         <p className="text-sm text-slate-500">
-          Create and connect a YouTube account first.
+          Connect YouTube or TikTok through Accounts first.
         </p>
       )}
       {accounts.map((a) => {
         const target = targets.find((t) => t.account_id === a.id);
+        const tiktok = a.platform === "tiktok";
+        const supported = a.platform === "youtube" || tiktok;
+        const unavailable = tiktok && (!a.quedula_owner || a.connection_state !== "connected");
         return (
           <div
             key={a.id}
@@ -47,7 +50,7 @@ export default function AccountTargets({
                 type="checkbox"
                 className="accent-indigo-500"
                 checked={!!target}
-                disabled={a.platform !== "youtube"}
+                disabled={!target && (!supported || unavailable)}
                 onChange={(e) =>
                   onChange(
                     e.target.checked
@@ -65,12 +68,12 @@ export default function AccountTargets({
                 }
               />
               <span>
-                {a.name} · {a.platform}
+                {a.remote_account_name || a.name} · {tiktok ? "TikTok via Quedula" : a.platform}
               </span>
               <span className="text-xs text-slate-500">
-                {a.platform !== "youtube"
+                {!supported
                   ? "Publishing coming later"
-                  : (a.connection_state ?? "Not connected")}
+                  : unavailable ? "Check Quedula access" : (a.connection_state ?? "Not connected")}
               </span>
             </label>
             {target && (

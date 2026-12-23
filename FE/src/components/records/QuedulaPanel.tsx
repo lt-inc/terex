@@ -48,7 +48,7 @@ export default function QuedulaPanel({ records, reload }: {
     <section className="rounded-xl border border-slate-700 bg-slate-800/50 p-5 text-slate-100">
       <h2 className="font-semibold">TikTok через Quedula</h2>
       <p className="mt-1 text-sm text-slate-400">
-        Разрешите нужные каналы в <a className="text-indigo-300 underline" href="https://www.quedula.me/settings" target="_blank" rel="noreferrer">настройках Quedula</a>.
+        Выберите каналы и создайте ключ в разделе <a className="text-indigo-300 underline" href="https://www.quedula.me/api-access" target="_blank" rel="noreferrer">API Quedula</a>.
         Новый ключ того же владельца заменит предыдущий. Каналы обновляются каждые 15 минут.
       </p>
       <form method="post" className="my-4 flex flex-wrap gap-2" onSubmit={(e) => {

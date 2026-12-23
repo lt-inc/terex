@@ -49,11 +49,6 @@ export default function AccountsPage() {
       </div>
 
       <QuedulaPanel records={records} reload={load} />
-      {!loading && records.length === 0 && (
-        <div className="flex flex-1 items-center justify-center">
-          <p className="text-slate-500 text-sm">No accounts yet.</p>
-        </div>
-      )}
       {error && (
         <p role="alert" className="text-sm text-red-400">
           {error}
