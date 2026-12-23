@@ -712,6 +712,13 @@ func (s *Service) processFlow(parent context.Context, task domain.Task, api doma
 				}
 			}
 			if task.Uploaded == nil || task.Uploaded.SHA256 == "" || task.Uploaded.SizeBytes <= 0 {
+				// An abandoned generation without a local receipt cannot be completed
+				// after its upload URL has expired. Require a fresh, matching Terex
+				// status and a grace period before the fenced failure release.
+				if task.Uploaded == nil && completed.State == "upload_pending" && completed.MediaState == "pending" && completed.SHA256 == "" && completed.SizeBytes == 0 && completed.UploadExpiresAt != nil && time.Since(*completed.UploadExpiresAt) > time.Hour && task.Attempt >= 6 {
+					fail(&domain.Failure{Kind: "reconciliation", Code: "upload_metadata_expired", Message: "Срок загрузки истёк, размер и контрольная сумма не подтверждены. Автоматическая проверка остановлена"})
+					return
+				}
 				fail(&domain.Failure{Kind: "reconciliation", Code: "upload_metadata_missing", Message: "Terex сохранил поколение загрузки, но контрольная сумма и размер не подтверждены. Нужна ручная сверка исходника; повторное скачивание не разрешено", Retryable: true})
 				return
 			}

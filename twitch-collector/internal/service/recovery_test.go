@@ -24,6 +24,7 @@ type uploadedAPI struct {
 	notReady              bool
 	disabled              bool
 	legacyReady           bool
+	expires               *time.Time
 	gets, completes, puts int
 }
 
@@ -37,6 +38,11 @@ func (a *uploadedAPI) CollectorConfig(context.Context) (twitch.CollectorConfig, 
 func (a *uploadedAPI) ImportStatus(context.Context, string) (twitch.Import, error) {
 	a.gets++
 	v := twitch.Import{Epoch: 1, ImportID: "import", UploadGeneration: 3}
+	if a.expires != nil {
+		v.UploadExpiresAt = a.expires
+		v.State = "upload_pending"
+		v.MediaState = "pending"
+	}
 	if a.ready {
 		v.MediaState = "ready"
 	}
@@ -80,6 +86,25 @@ func TestUploadedRetryReconcilesWithoutDownloadingOrPuttingAgain(t *testing.T) {
 		if store.completed != 1 || store.failed != 0 || api.gets != 1 || api.completes != wantComplete || api.puts != 0 || downloads != 0 {
 			t.Fatal("upload retry lost its durable phase", ready, store.completed, store.failed, api.gets, api.completes, api.puts, downloads)
 		}
+	}
+}
+
+func TestAbandonedUploadStopsOnlyAfterExpiryGrace(t *testing.T) {
+	store := &uploadedStore{fakeStore: &fakeStore{}}
+	expires := time.Now().Add(-30 * time.Minute)
+	api := &uploadedAPI{expires: &expires}
+	s := New(store, nil, api, fakeDownloader{fn: func(context.Context) (*domain.Download, error) { t.Fatal("unexpected download"); return nil, nil }}, nil)
+	item := task()
+	item.Completion, item.Epoch, item.FlowID, item.Attempt = true, 1, "flow", 99
+	item.Reservation = twitch.Import{Epoch: 1, ImportID: "import", UploadGeneration: 3}
+	s.processFlow(context.Background(), item, api, store)
+	if store.retry == nil {
+		t.Fatal("discarded a recent upload")
+	}
+	expires = time.Now().Add(-2 * time.Hour)
+	s.processFlow(context.Background(), item, api, store)
+	if store.retry != nil || store.failed != 2 || api.completes != 0 || api.puts != 0 {
+		t.Fatal("abandoned upload is still looping")
 	}
 }
 
