@@ -103,7 +103,7 @@ func run() error {
 	pubMgr := &publish.Manager{Clips: store, Jobs: store, Broker: br, Gpu: gpu}
 	flow := &workflowservice.Service{Repo: store, Coordinator: store, Accounts: store, Clips: store, Gpu: gpu, Gateway: gpu.WorkflowGateway(), Broker: br, RedirectURL: cfg.OAuthRedirectURL, AppURL: cfg.AppPublicURL}
 	pubMgr.Workflow = flow
-	publishAPI := qpublish.New(store, flow, gpu, cfg.QuedulaInternalURL, cfg.ServiceToken)
+	publishAPI := qpublish.New(store, flow, gpu, flow.Gateway, cfg.QuedulaInternalURL, cfg.ServiceToken)
 	if publishAPI != nil {
 		flow.Quedula = publishAPI.Enqueue
 		go publishAPI.Run(ctx)

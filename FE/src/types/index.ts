@@ -88,6 +88,7 @@ export interface AssetCardData {
 
 export interface AccountRecord {
   quedula_owner?: string | null;
+  quedula_visibility?: "private" | "public";
   id: number;
   version?: number;
   platform: string;

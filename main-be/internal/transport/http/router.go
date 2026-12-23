@@ -57,6 +57,7 @@ func (a *API) Router() http.Handler {
 			r.Get("/accounts/quedula", a.quedulaConnections)
 			r.Post("/accounts/quedula", a.quedulaConnections)
 			r.Post("/accounts/quedula/{owner}/sync", a.quedulaConnections)
+			r.Put("/accounts/quedula/{owner}/visibility", a.quedulaConnections)
 			r.Delete("/accounts/quedula/{owner}", a.quedulaConnections)
 		}
 		r.Handle("/news/*", a.News)

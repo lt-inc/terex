@@ -10,7 +10,18 @@ func (a *API) quedulaConnections(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var err error
 	if owner := chi.URLParam(r, "owner"); owner != "" {
-		err = a.Quedula.Refresh(ctx, owner, r.Method == "DELETE")
+		if r.Method == "PUT" {
+			var in struct {
+				ID         int64  `json:"account_id"`
+				Visibility string `json:"visibility"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			err = a.Quedula.SetVisibility(ctx, owner, in.ID, in.Visibility)
+		} else {
+			err = a.Quedula.Refresh(ctx, owner, r.Method == "DELETE")
+		}
 	} else if r.Method == "POST" {
 		var in struct {
 			Key string `json:"key"`

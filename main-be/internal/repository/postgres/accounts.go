@@ -6,7 +6,7 @@ import (
 	"terex/main-be/internal/domain"
 )
 
-const accountCols = "id, platform, name, url, note, bucket, file_name, connection_state,remote_account_id,connection_error,connection_checked_at,connection_scopes,credential_expires_at,connection_version,credential_ref->>'display_name',session_version,quedula_owner::text"
+const accountCols = "id, platform, name, url, note, bucket, file_name, connection_state,remote_account_id,connection_error,connection_checked_at,connection_scopes,credential_expires_at,connection_version,credential_ref->>'display_name',session_version,quedula_owner::text,CASE WHEN quedula_owner IS NULL THEN '' ELSE quedula_visibility END"
 
 func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
 	rows, err := s.pool.Query(ctx, "SELECT "+accountCols+" FROM accounts WHERE platform<>'tiktok' OR quedula_owner IN (SELECT owner_id FROM quedula_connections WHERE sealed_key IS NOT NULL) ORDER BY id")
@@ -17,7 +17,7 @@ func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
 	out := []domain.Account{}
 	for rows.Next() {
 		var a domain.Account
-		if err := rows.Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion, &a.QuedulaOwner); err != nil {
+		if err := rows.Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion, &a.QuedulaOwner, &a.QuedulaVisibility); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
@@ -28,7 +28,7 @@ func (s *Store) ListAccounts(ctx context.Context) ([]domain.Account, error) {
 func (s *Store) GetAccount(ctx context.Context, id int64) (domain.Account, error) {
 	var a domain.Account
 	err := s.pool.QueryRow(ctx, "SELECT "+accountCols+" FROM accounts WHERE id=$1", id).
-		Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion, &a.QuedulaOwner)
+		Scan(&a.ID, &a.Platform, &a.Name, &a.URL, &a.Note, &a.Bucket, &a.FileName, &a.ConnectionState, &a.RemoteAccountID, &a.ConnectionError, &a.ConnectionCheckedAt, &a.ConnectionScopes, &a.CredentialExpiresAt, &a.ConnectionVersion, &a.RemoteAccountName, &a.SessionVersion, &a.QuedulaOwner, &a.QuedulaVisibility)
 	return a, mapErr(err)
 }
 

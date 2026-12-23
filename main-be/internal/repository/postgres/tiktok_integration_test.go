@@ -118,3 +118,30 @@ func TestTikTokDestinationsShareAdmissionMediaAndRender(t *testing.T) {
 		t.Fatal("history rescheduled")
 	}
 }
+
+func TestQuedulaDefaultForWholeVideos(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	_, sj, clip := fixture(t, s, nil)
+	tt := tikTokTestAccount(t, s)
+	a, err := s.GetAccount(ctx, tt)
+	if err != nil || a.QuedulaVisibility != "private" {
+		t.Fatal(err, a.QuedulaVisibility)
+	}
+	if err = s.SetQuedulaVisibility(ctx, *a.QuedulaOwner, tt, "public"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.pool.Exec(ctx, "UPDATE sub_job_targets SET account_id=$1 WHERE sub_job_id=$2", tt, sj); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.ApproveRevision(ctx, clip, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetQuedulaVisibility(ctx, *a.QuedulaOwner, tt, "private"); err != nil {
+		t.Fatal(err)
+	}
+	ps := pubs(t, s)
+	if len(ps) != 1 || ps[0].Platform != "tiktok" || ps[0].Visibility != "public" {
+		t.Fatal("missing snapshot", ps)
+	}
+}

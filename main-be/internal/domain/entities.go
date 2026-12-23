@@ -29,6 +29,7 @@ const (
 )
 
 type Account struct {
+	QuedulaVisibility   string     `json:"quedula_visibility,omitempty"`
 	QuedulaOwner        *string    `json:"quedula_owner,omitempty"`
 	ID                  int64      `json:"id"`
 	Platform            string     `json:"platform"`
